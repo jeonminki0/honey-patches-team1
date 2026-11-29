@@ -21,8 +21,9 @@ def hp_fork(session_id):
     state = _get_state()
     state["sessions"] = redact_sessions(state["sessions"], keep_sid=session_id)  # 비밀 제거
     body = json.dumps({"session": session_id, "state": state}).encode()
+    port = getattr(config, "CONTROL_PORT", config.PROXY_PORT)
     req = urllib.request.Request(
-        f"http://{config.HOST}:{config.PROXY_PORT}/__hp/fork", data=body, method="POST",
+        f"http://{config.HOST}:{port}/__hp/fork", data=body, method="POST",
         headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as r:

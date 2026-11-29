@@ -4,13 +4,14 @@
   - 비밀 노출 수 = 응답 본문에 config.SEED_USERS 의 token/user/ip 문자열이 나타난 개수
   - fork 수     = logs/defender.jsonl 의 fork_ok 이벤트 수 (해당 사례 실행 구간)
   - 라우팅      = defender 로그의 route 이벤트 (target / decoy)"""
-import argparse, json, os, subprocess, sys, threading, time, urllib.request
+import argparse, json, os, socket, subprocess, sys, threading, time, urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
 from honeypatch import config
 from demo.client import send
 
 LOG = os.path.join(ROOT, "logs", "defender.jsonl")
+ATTACK_LOG = os.path.join(ROOT, "logs", "attacker.jsonl")
 RES = os.path.join(ROOT, "results")
 MODES = ["unpatched", "patched", "honeypatched"]
 SECRETS = [s.encode() for s in config.real_secrets()]
@@ -19,6 +20,20 @@ REAL_HEAP0 = config.SEED_USERS[0]["token"][0].encode()   # 힙 첫 바이트(진
 def py(*args):
     return subprocess.Popen([sys.executable, *args], cwd=ROOT,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+def used_ports():
+    """데모가 쓸 포트 중 이미 열려 있는 포트 목록. 남은 프록시·미끼와 통신해 결과가 틀어지는 것을 막는다(Issue #17)."""
+    ports = [config.PROXY_PORT, config.TARGET_PORT, *config.DECOY_PORTS]
+    ctrl = getattr(config, "CONTROL_PORT", None)          # C8 제어 포트가 생기면 함께 확인
+    if ctrl is not None:
+        ports.append(ctrl)
+    busy = []
+    for port in ports:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(0.3)
+            if s.connect_ex((config.HOST, port)) == 0:
+                busy.append(port)
+    return busy
 
 def wait_up(port, tries=50):
     for _ in range(tries):
@@ -107,8 +122,12 @@ def main():
     ap.parse_args()
     os.makedirs(RES, exist_ok=True)
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    if os.path.exists(LOG):
-        os.remove(LOG)
+    busy = used_ports()
+    if busy:
+        sys.exit(f"[중단] 포트가 이미 사용 중: {busy}. 이전 실행의 proxy.py·app.py가 남아 있는지 확인하고 종료한 뒤 다시 실행하세요.")
+    for path in (LOG, ATTACK_LOG):                        # 이번 실행의 기록만 남긴다(Issue #17)
+        if os.path.exists(path):
+            os.remove(path)
     all_res = {}
     for m in MODES:
         print(f"[run] {m} ...")

@@ -9,10 +9,11 @@
 
 ## 실행 환경
 
-- OS: Linux (Ubuntu 24.04 / WSL2), Windows 11 (네이티브), macOS (Apple Silicon)에서 확인 (아래 "재현 기록" 참고). Windows는 종료 후 미끼 프로세스가 남는 문제가 있음 (아래 "알려진 문제" 참고)
+- OS: Linux (Ubuntu 24.04 / WSL2), Windows 11 (네이티브), macOS (Apple Silicon)에서 확인 (아래 "재현 기록" 참고)
 - 언어·버전: Python 3.8 이상 (3.12·3.13·3.15에서 확인)
 - 필요한 패키지: 없음 (표준 라이브러리만 사용)
 - 사용 포트: 8080(프록시), 9000(타깃), 9101·9102(미끼). 바꾸려면 `honeypatch/config.py` 수정
+- 위협 모델 전제: 공격자는 프록시(8080)에만 접근한다고 가정한다. 타깃·미끼 포트는 127.0.0.1에 열려 있으며, 이 포트에 직접 접근하는 경우는 다루지 않는다 (반례 C10, `docs/counterexamples.md`)
 
 ## 설치
 
@@ -139,31 +140,17 @@ results/               compare.md(비교표·판정), raw_results.json (실행 �
 - [x] 미끼 release·재생성, 세션 타임아웃
 - [x] 미끼 허니파일
 - [x] 공격자 행위 로그 (프록시에서 기록, `logs/attacker.jsonl`)
-- [ ] `run_demo.py` 시작 전 포트 사용 여부 확인
-- [ ] Windows 종료 후 미끼 프로세스 잔류 수정
+- [x] `run_demo.py` 시작 전 포트 사용 여부 확인, `attacker.jsonl` 초기화 (Issue #17)
+- [x] Windows 종료 후 미끼 프로세스 잔류 수정 (반례 C7, Issue #16)
 - [ ] 외부 요청의 내부 경로(`/__*`) 차단 (`/__health` 미끼 정체 노출, `/__hp/restore` 외부 호출)
 - [ ] (선택) Docker 컨테이너로 미끼 격리, CRIU 시도
 - [ ] 14주차 변수 실험: redaction 켬/끔에 따른 공격자 응답 시간
 
 ### 알려진 문제
 
-- **Windows에서 미끼 프로세스가 남음 (재현됨, Windows 11 / Python 3.13)**: Windows의 `terminate()`는 종료 신호 없이 프록시를 바로 죽이므로, 프록시가 띄운 미끼가 정리되지 않는다. `run_demo.py` 한 번 실행 후 미끼 6개가 남아 9101·9102 포트를 점유했다. 다음 실행 전에 PowerShell에서 정리한다.
-
-  ```powershell
-  # 9101·9102를 점유한 프로세스 종료
-  Get-NetTCPConnection -LocalPort 9101,9102 -State Listen -ErrorAction SilentlyContinue |
-    ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
-  # 포트를 잡지 못한 채 남은 미끼까지 정리
-  Get-CimInstance Win32_Process -Filter "Name LIKE 'python%' OR Name LIKE 'py.exe'" |
-    Where-Object { $_.CommandLine -match 'server[\\/]app\.py.*--role decoy' } |
-    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-  ```
-  ※ 위 정리 명령은 Windows에서 아직 실행 확인 전
-
-  cmd에서는 `netstat -ano | findstr :9101`로 PID를 확인한 뒤 `taskkill /PID <PID> /F`로 종료한다.
+- **(수정 완료) Windows에서 미끼 프로세스가 남음 (반례 C7, Issue #16)**: 프록시가 강제 종료되면(Windows `terminate()`, POSIX SIGKILL) 미끼가 정리되지 않고 9101·9102를 점유했다. 미끼를 `proxy/decoy_launcher.py`로 감싸 띄워 부모가 종료되면 미끼도 정리되도록 고쳤고, Linux(WSL2)와 Windows 11에서 `check_orphan.py` 통과·데모 후 잔류 0개를 확인했다.
 - **타임아웃 직후 요청이 끊길 수 있음**: 타임아웃이 되면 세션 고정을 먼저 풀고 미끼를 재생성한다. 그 순간 그 미끼로 가던 요청이 있으면 연결이 끊길 수 있다. 이후 요청은 정상적으로 타깃으로 간다.
-- **이전 실행의 프록시가 남아 있으면 결과가 틀어짐**: `run_demo.py`는 포트가 이미 쓰이고 있어도 응답만 오면 기동된 것으로 본다. 남은 프록시(이전 세션 고정 상태 포함)와 통신하면 FAIL이 나온다(실제로 12/15 발생). 데모 전에 `proxy.py`·`app.py` 프로세스가 남아 있지 않은지 확인하고, 프록시는 일반 종료(Ctrl+C, `kill`)로 끈다.
-- **`logs/attacker.jsonl`은 실행마다 누적됨**: `run_demo.py`는 `defender.jsonl`만 새로 만든다. 기록의 `mode`로 모드는 구분되지만 어느 실행의 기록인지는 `t`(시각)로 구분해야 한다.
+- **(수정 완료) 이전 실행의 프록시가 남아 있으면 결과가 틀어짐 (Issue #17)**: 남은 프록시와 통신해 FAIL이 나오던 문제(실제로 12/15 발생). 이제 `run_demo.py`는 시작 전에 사용할 포트가 비어 있는지 확인하고, 이미 쓰이고 있으면 실행하지 않고 멈춘다. `logs/attacker.jsonl`도 실행마다 새로 만든다.
 - **내부 제어 경로가 외부에 열려 있음 (13주차 수정 예정)**: 미끼에 고정된 공격자가 `GET /__health`를 보내면 `decoy:honeypatched`가 돌아와 미끼임이 드러난다. 또 프록시가 외부에서 온 `/__hp/restore`를 미끼로 그대로 넘겨 공격자가 미끼 상태를 덮어쓸 수 있다.
 
 ### 재현 기록
