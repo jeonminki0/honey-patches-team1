@@ -33,7 +33,7 @@ def ensure_session(sid):
 def heartbeat(payload: bytes, length: int, sid: str):
     """반환: (status, body, extra_headers)"""
     reject = lambda: (400, b"bad heartbeat", {})
-    if length > len(payload):                       # ← 원래 패치의 탐지 조건
+    if length > len(payload) or length < 0:         # ← 원래 패치의 탐지 조건 + 음수 길이 방어
         if MODE == "patched":
             return reject()
         if MODE == "honeypatched":
@@ -89,12 +89,12 @@ class H(BaseHTTPRequestHandler):
             return self._send(200, b"restored", ctype="text/plain")
         if self.path == "/heartbeat":
             sid = self.headers.get("X-Session-Id", "anonymous")
-            ensure_session(sid)
             try:
                 req = json.loads(raw)
                 payload, length = req["payload"].encode(), int(req["length"])
             except Exception:
                 return self._send(400, b"malformed")
+            ensure_session(sid)
             status, body, hdr = heartbeat(payload, length, sid)
             return self._send(status, body, hdr)
         self._send(404, b"not found")
