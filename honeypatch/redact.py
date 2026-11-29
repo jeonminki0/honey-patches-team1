@@ -1,6 +1,7 @@
 """메모리 redaction (원논문 4.1절 대응).
 같은 길이·같은 형식의 가짜 값으로 바꾸고, 모든 글자가 원래 값과 다르게 만든다."""
 import random, string
+from . import config
 
 HEX = "0123456789abcdef"
 
@@ -33,7 +34,10 @@ def fake_ip(ip):
     raise RuntimeError("fake_ip 생성 실패: " + ip)
 
 def redact_sessions(sessions, keep_sid):
-    """공격자(keep_sid)를 제외한 모든 세션의 비밀을 가짜 값으로 치환."""
+    """공격자(keep_sid)를 제외한 모든 세션의 비밀을 가짜 값으로 치환.
+    config.REDACTION이 False면 치환하지 않고 복사본을 그대로 돌려준다(14주차 실험 대조군)."""
+    if not config.REDACTION:
+        return [dict(s) for s in sessions]
     out = []
     for s in sessions:
         if s["sid"] == keep_sid:
