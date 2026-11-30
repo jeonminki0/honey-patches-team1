@@ -60,16 +60,44 @@ def req(port, body, sid, path="/heartbeat", method="POST"):
     return h.decode("latin-1").split("\r\n")[0].replace("HTTP/1.0 ", ""), b, ms
 
 
+def listen_pids(port):
+    """port 를 LISTEN 으로 점유한 PID 목록과 쓴 도구 이름. OS 마다 도구가 다르다.
+    Windows: netstat -ano -p TCP. OS 로캘 코드페이지로 내보내므로 바이트로 받는다.
+    Linux: ss -ltnp. 같은 사용자의 프로세스면 root 없이 pid 가 나온다. ss 가 없으면 lsof.
+    macOS 와 그 밖: lsof -nP -iTCP@host:port -sTCP:LISTEN -t."""
+    addr = f"{config.HOST}:{port}"
+    if os.name == "nt":
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True).stdout
+        pids = []
+        for line in out.decode("latin-1", "replace").splitlines():
+            parts = line.split()
+            if addr in line and "LISTENING" in line and parts and parts[-1].isdigit():
+                pids.append(int(parts[-1]))
+        return pids, "netstat"
+    if sys.platform.startswith("linux"):
+        try:
+            out = subprocess.run(["ss", "-ltnp"], capture_output=True).stdout
+        except FileNotFoundError:
+            out = None
+        if out is not None:
+            pids = []
+            for line in out.decode("utf-8", "replace").splitlines():
+                parts = line.split()
+                if len(parts) >= 4 and parts[3] == addr:
+                    pids += [int(m) for m in re.findall(r"pid=([0-9]+)", line)]
+            return pids, "ss"
+    try:
+        out = subprocess.run(["lsof", "-nP", f"-iTCP@{config.HOST}:{port}", "-sTCP:LISTEN", "-t"],
+                             capture_output=True).stdout
+    except FileNotFoundError:
+        return [], "lsof(없음)"
+    return [int(x) for x in out.decode().split() if x.isdigit()], "lsof"
+
+
 def pid_on(port):
-    """해당 포트를 LISTENING 으로 점유한 PID. 없으면 None.
-    netstat 은 OS 로캘 코드페이지로 내보내므로 바이트로 받아 쓴다."""
-    out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True).stdout
-    for line in out.decode("latin-1", "replace").splitlines():
-        if f"{config.HOST}:{port}" in line and "LISTENING" in line:
-            m = re.search(r"(\d+)\s*$", line.strip())
-            if m:
-                return int(m.group(1))
-    return None
+    """해당 포트를 LISTEN 으로 점유한 PID. 없으면 None."""
+    pids, _ = listen_pids(port)
+    return pids[0] if pids else None
 
 
 def kill_pid(pid):
@@ -96,7 +124,7 @@ if st != "200 OK" or len(body) != 64:
 
 pid = pid_on(decoy)
 if pid is None:
-    print(f"\n미끼 {decoy} 를 점유한 PID 를 못 찾음.")
+    print(f"\n미끼 {decoy} 를 점유한 PID 를 못 찾음 (쓴 도구: {listen_pids(decoy)[1]}).")
     sys.exit(2)
 print(f"\n2) 미끼 {decoy} 프로세스 종료 (PID {pid} 지정)")
 kill_pid(pid)
