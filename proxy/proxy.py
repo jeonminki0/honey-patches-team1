@@ -75,6 +75,17 @@ def touch(sid):
         if sid in PINNED:
             LAST_SEEN[sid] = time.time()
 
+def unpin(sid):
+    """세션의 미끼 고정을 푼다. 이후 요청은 타깃으로 간다.
+
+    실제로 푼 요청만 미끼 포트를 돌려받는다. 같은 세션의 요청이 동시에 들어와도
+    release 가 한 번만 돌게 하려는 것이다(한쪽이 release 하는 중에 다른 쪽이
+    또 부르면 같은 포트에 미끼가 둘 떠서 하나는 bind 에 실패한다)."""
+    with LOCK:
+        port = PINNED.pop(sid, None)
+        LAST_SEEN.pop(sid, None)
+    return port
+
 def reap_idle():
     """DECOY_TIMEOUT 동안 요청이 없는 고정 세션을 풀고 미끼를 release(재생성)."""
     now = time.time()
@@ -184,16 +195,38 @@ class H(Base):
         sid = self.headers.get("X-Session-Id", "anonymous")
         hdr = {"X-Session-Id": sid, "Content-Type": self.headers.get("Content-Type", "application/json")}
         port = PINNED.get(sid, config.TARGET_PORT)
+        relayed = None
         try:
-            st, rh, body = forward(port, method, self.path, raw, hdr)
-        except Exception as e:
-            # 중계가 깨져도 응답은 반드시 나가야 한다. 연결을 끊으면 같은 요청을
-            # 타깃에 직접 보냈을 때와 반응이 달라져 프록시가 있다는 사실이 드러난다.
-            # 타깃은 중계할 수 없는 요청 줄(비ASCII 경로 등)에 404 not found 를
-            # 주므로 같은 응답을 돌려준다. 방어자 로그에는 사유를 남긴다.
-            dlog("relay_fail", session=sid, method=method, path=self.path[:200],
-                 error=type(e).__name__)
-            return self._not_found()
+            relayed = forward(port, method, self.path, raw, hdr)
+        except Exception as exc:
+            err = exc                            # except 블록을 벗어나면 exc 가 풀린다
+            if port != config.TARGET_PORT:
+                # 미끼가 죽었다 (반례 C11). 미끼 장애는 공격자가 일으킨 일이 아닌데,
+                # 고정된 세션만 404 를 받으면 그 세션이 특별히 다뤄진다는 것이 드러난다.
+                # 같은 순간 새 세션은 타깃에서 200 을 받기 때문이다. 그래서 고정을 풀고
+                # 타깃으로 다시 보낸다. DECOY_TIMEOUT 뒤 reap_idle 이 하는 일(고정 해제
+                # 뒤 release)을 당겨서 하는 것이라 기존 동작과 어긋나지 않는다.
+                dlog("decoy_dead", session=sid, decoy=port, error=type(err).__name__)
+                if unpin(sid) is not None:
+                    # release 는 미끼를 다시 띄우고 기동까지 기다리므로 몇 초가 걸린다.
+                    # 요청 처리 중에 부르면 그 시간이 응답 시간에 그대로 실려
+                    # 원논문 7절의 응답 시간 탐지 경로를 새로 만든다. 그래서 따로 돌린다.
+                    threading.Thread(target=pool.release, args=(port,),
+                                     kwargs={"reason": "decoy_dead"}, daemon=True).start()
+                port = config.TARGET_PORT
+                try:
+                    relayed = forward(port, method, self.path, raw, hdr)
+                except Exception as exc2:
+                    err = exc2
+            if relayed is None:
+                # 중계가 깨져도 응답은 반드시 나가야 한다. 연결을 끊으면 같은 요청을
+                # 타깃에 직접 보냈을 때와 반응이 달라져 프록시가 있다는 사실이 드러난다.
+                # 타깃은 중계할 수 없는 요청 줄(비ASCII 경로 등)에 404 not found 를
+                # 주므로 같은 응답을 돌려준다. 방어자 로그에는 사유를 남긴다.
+                dlog("relay_fail", session=sid, method=method, path=self.path[:200],
+                     error=type(err).__name__)
+                return self._not_found()
+        st, rh, body = relayed
         dlog("route", session=sid, to="decoy" if port != config.TARGET_PORT else "target", status=st)
         if rh.get("X-HP-Forked") == "1":                 # 타깃이 미끼로 넘김 → 재전송
             port = PINNED[sid]
