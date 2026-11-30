@@ -24,6 +24,9 @@ DLOG = os.path.join(ROOT, "logs", "defender.jsonl")
 ALOG = os.path.join(ROOT, "logs", "attacker.jsonl")
 OUT = os.path.join(ROOT, "results", "extra_results.md")
 PORTS = [config.PROXY_PORT, config.TARGET_PORT, *config.DECOY_PORTS]
+# 시작 전 비어 있어야 하는 포트. C8 제어 포트(CONTROL_PORT)가 config에 있으면 함께 확인한다.
+# 기동 확인(wait_up)은 /__health에 응답하는 PORTS만 대상으로 한다.
+FREE_PORTS = PORTS + ([config.CONTROL_PORT] if getattr(config, "CONTROL_PORT", None) is not None else [])
 KEYS = ["status", "len", "leaks", "forks", "route", "body", "body_contains", "body_not_contains", "same_as_step"]
 
 def port_busy(port):
@@ -33,7 +36,7 @@ def port_busy(port):
 
 def wait_ports_free(tries=50):
     for _ in range(tries):
-        busy = [p for p in PORTS if port_busy(p)]
+        busy = [p for p in FREE_PORTS if port_busy(p)]
         if not busy:
             return
         time.sleep(0.1)
