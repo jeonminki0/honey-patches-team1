@@ -12,7 +12,7 @@
 - OS: Linux (Ubuntu 24.04 / WSL2), Windows 11 (네이티브), macOS (Apple Silicon)에서 확인 (아래 "재현 기록" 참고)
 - 언어·버전: Python 3.8 이상 (3.12·3.13·3.15에서 확인)
 - 필요한 패키지: 없음 (표준 라이브러리만 사용)
-- 사용 포트: 8080(프록시), 9000(타깃), 9101·9102(미끼). 바꾸려면 `honeypatch/config.py` 수정
+- 사용 포트: 8080(프록시), 8081(제어 포트, 127.0.0.1 전용), 9000(타깃), 9101·9102(미끼). 바꾸려면 `honeypatch/config.py` 수정
 - 위협 모델 전제: 공격자는 프록시(8080)에만 접근한다고 가정한다. 타깃·미끼 포트는 127.0.0.1에 열려 있으며, 이 포트에 직접 접근하는 경우는 다루지 않는다 (반례 C10, `docs/counterexamples.md`)
 
 ## 설치
@@ -34,6 +34,15 @@ python3 demo/run_demo.py
 
 - 마지막 줄에 `15/15 통과`가 나오면 정상
 - 결과 파일: `results/compare.md`(비교표·PASS/FAIL), `results/raw_results.json`, `logs/defender.jsonl`(방어자 내부 로그), `logs/attacker.jsonl`(공격자 행위 로그)
+
+**추가 사례 실행**: 13주차 반례 탐색 사례(`demo/extra_cases/*.json`)를 사례×모드마다 새로 기동해 실행하고 기대 결과와 대조한다.
+
+```bash
+python3 demo/run_extra.py                    # 전체 → results/extra_results.md
+python3 demo/run_extra.py --case C1-negative-length   # 사례 하나만
+```
+
+- 현재 기대 결과는 `16/17 통과`이며, 남은 FAIL은 의도된 C5(명세상 미지원)다.
 
 **수동 실행**: 공격자·정상 사용자 입장에서 요청을 하나씩 보내 본다. 터미널을 따로 띄워 각각 실행한다.
 
@@ -60,6 +69,7 @@ curl -H "X-Session-Id: attacker-1" http://127.0.0.1:8080/files/users.csv  # 미�
 python3 tests/decoy_pool/check_release.py   # release → 재생성 → 다시 acquire
 python3 tests/decoy_pool/check_files.py     # 허니파일 제공, 경로 조작 차단
 python3 tests/decoy_pool/check_timeout.py   # DECOY_TIMEOUT 후 자동 release (약 1분 소요)
+python3 tests/decoy_pool/check_orphan.py    # 프록시 강제 종료 후 미끼 잔류 확인 (C7)
 ```
 
 ## 검증 사례
@@ -132,8 +142,8 @@ results/               compare.md(비교표·판정), raw_results.json, extra_re
 
 ### 동작 흐름 (허니패치 모드, 위반 입력)
 
-1. 클라이언트 → 프록시 → 타깃 `/heartbeat` (`length > len(payload)`, 원래 패치의 탐지 조건)
-2. 타깃 `hp_fork()`: 세션 상태 직렬화 → 공격자 외 사용자 비밀 redaction → 프록시 `/__hp/fork`
+1. 클라이언트 → 프록시 → 타깃 `/heartbeat` (`length > len(payload) or length < 0`, 원래 패치의 탐지 조건에 음수 길이 방어를 더함. C1)
+2. 타깃 `hp_fork()`: 세션 상태 직렬화 → 공격자 외 사용자 비밀 redaction → 프록시 제어 포트(8081)의 `/__hp/fork`
 3. 프록시: 미끼 acquire → 미끼 `/__hp/restore`로 상태 복원 → 세션을 미끼에 고정
 4. 타깃은 `X-HP-Forked` 표시만 돌려줌 → 프록시가 같은 요청을 미끼로 재전송
 5. 미끼에서는 `hp_skip()`이 거부를 건너뛰어 취약 코드 실행 → 가짜 비밀이 담긴 응답
@@ -150,7 +160,10 @@ results/               compare.md(비교표·판정), raw_results.json, extra_re
 - [x] Windows 종료 후 미끼 프로세스 잔류 수정 (반례 C7, Issue #16)
 - [x] 외부 요청의 내부 경로(`/__*`) 차단 (`/__health` 미끼 정체 노출, `/__hp/restore` 외부 호출) (반례 C2·C3, PR #20)
 - [x] 요청 줄을 글자 그대로 중계해 타깃과 응답 일치 (반례 C9, PR #27)
-- [ ] 외부 `/__hp/fork` 차단: 제어 포트(8081) 분리 (반례 C8, Issue #22)
+- [x] 외부 `/__hp/fork` 차단: 제어 포트(8081) 분리 (반례 C8, PR #34·#31)
+- [x] 음수 length 방어, 형식 오류 요청의 세션 잔류 수정 (반례 C1·C4, PR #29)
+- [x] 미끼가 죽으면 고정을 풀고 타깃으로 재전송 (반례 C11 프록시 쪽, PR #35)
+- [ ] 풀이 유휴 상태에서 죽은 미끼를 스스로 감지 (반례 C11 나머지, Issue #28)
 - [ ] (선택) Docker 컨테이너로 미끼 격리, CRIU 시도
 - [ ] 14주차 변수 실험: redaction 켬/끔에 따른 공격자 응답 시간
 
@@ -160,7 +173,7 @@ results/               compare.md(비교표·판정), raw_results.json, extra_re
 - **프록시를 거치지 않으면 내부 경로를 호출할 수 있음 (반례 C10, 명세상 미지원)**: 미끼 포트(9101)에 직접 `POST /__hp/restore`를 보내면 200이 돌아오고 미끼 상태가 바뀐다. 모든 포트가 127.0.0.1에 열려 있고 프록시 외 포트는 외부에 노출하지 않는다는 전제로 다루지 않는다. 원논문은 미끼를 격리된 컨테이너에 두어 이 경로가 없다.
 - **타임아웃 직후 요청이 끊길 수 있음**: 타임아웃이 되면 세션 고정을 먼저 풀고 미끼를 재생성한다. 그 순간 그 미끼로 가던 요청이 있으면 연결이 끊길 수 있다. 이후 요청은 정상적으로 타깃으로 간다.
 - **(수정 완료) 이전 실행의 프록시가 남아 있으면 결과가 틀어짐 (Issue #17)**: 남은 프록시와 통신해 FAIL이 나오던 문제(실제로 12/15 발생). 이제 `run_demo.py`는 시작 전에 사용할 포트가 비어 있는지 확인하고, 이미 쓰이고 있으면 실행하지 않고 멈춘다. `logs/attacker.jsonl`도 실행마다 새로 만든다.
-- **(수정 완료) 내부 제어 경로가 외부에 열려 있음 (반례 C2·C3, PR #20)**: 미끼에 고정된 공격자가 `GET /__health`를 보내면 `decoy:honeypatched`가 돌아와 미끼임이 드러났고, 외부에서 온 `/__hp/restore`가 미끼까지 전달되어 미끼 상태를 덮어쓸 수 있었다. 이제 프록시가 외부에서 온 `/__` 경로를 없는 경로와 같은 `404 not found`로 돌려준다. 외부 `/__hp/fork`(C8)는 제어 포트 분리로 수정 중이다.
+- **(수정 완료) 내부 제어 경로가 외부에 열려 있음 (반례 C2·C3, PR #20)**: 미끼에 고정된 공격자가 `GET /__health`를 보내면 `decoy:honeypatched`가 돌아와 미끼임이 드러났고, 외부에서 온 `/__hp/restore`가 미끼까지 전달되어 미끼 상태를 덮어쓸 수 있었다. 이제 프록시가 외부에서 온 `/__` 경로를 없는 경로와 같은 `404 not found`로 돌려준다. 외부 `/__hp/fork`(C8)도 수정 완료 (PR #34·#31): 프록시가 127.0.0.1의 제어 포트(8081)에서만 받고, 공개 포트(8080)로 온 것은 없는 경로와 같은 404로 돌려준다.
 - **(수정 완료) 프록시가 요청 줄을 바꿔 타깃과 응답이 달라짐 (반례 C9, PR #27)**: 절대 URI나 조각(`#`)이 붙은 요청 줄을 프록시가 다시 만들면서 타깃에 직접 보낸 것과 다른 응답(연결 끊김 등)을 돌려줘 프록시의 존재가 드러났다. 이제 요청 줄을 글자 그대로 중계해 타깃과 같은 응답을 돌려준다.
 
 ### 재현 기록
