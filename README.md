@@ -116,12 +116,17 @@ proxy/pool.py          미끼 풀: 미끼 프로세스 기동·acquire·release(
 data/                  타깃이 주는 진짜 파일 (config.txt, users.csv)
 decoy_template/        미끼가 주는 같은 형식의 가짜 파일 (허니파일, 실제 비밀 없음)
 demo/fixed_cases.json  11주차 고정 검증 사례 3종 (수정 금지)
-demo/run_demo.py       3모드 × 3사례 실행, 비교표·판정
+demo/run_demo.py       3모드 × 3사례 실행, 비교표·판정 (시작 전 포트 확인)
+demo/run_extra.py      13주차 추가 사례 실행기: 사례×모드마다 새로 기동, 기대/실제 대조 → results/extra_results.md
+demo/extra_cases/      담당별 추가 사례(*.json)와 형식 설명(README.md)
 demo/client.py         수동 요청 CLI
-tests/decoy_pool/      미끼 풀 단위 확인 스크립트 (release, 타임아웃, 허니파일)
+proxy/decoy_launcher.py  미끼를 감싸 띄우고 부모(프록시) 종료 시 미끼 정리 (C7)
+docs/counterexamples.md  반례 목록 C1~ (입력, 실행 전 기대, 실제, 분류, 근거, 처리)
+evidence/before/, evidence/after/  반례별 수정 전·후 증거 (같은 입력)
+tests/decoy_pool/      미끼 풀 단위 확인 스크립트 (release, 타임아웃, 허니파일, 미끼 잔류 check_orphan.py)
 logs/defender.jsonl    방어자 내부 로그: fork·route·release·timeout (실행 시 생성, git 제외)
 logs/attacker.jsonl    공격자 행위 로그: 미끼로 간 요청·위반 입력·형식 오류 요청 (실행 시 생성, git 제외)
-results/               compare.md(비교표·판정), raw_results.json (실행 시 생성, git 제외)
+results/               compare.md(비교표·판정), raw_results.json, extra_results.md (실행 시 생성, git 제외)
 ```
 
 ### 동작 흐름 (허니패치 모드, 위반 입력)
@@ -142,7 +147,9 @@ results/               compare.md(비교표·판정), raw_results.json (실행 �
 - [x] 공격자 행위 로그 (프록시에서 기록, `logs/attacker.jsonl`)
 - [x] `run_demo.py` 시작 전 포트 사용 여부 확인, `attacker.jsonl` 초기화 (Issue #17)
 - [x] Windows 종료 후 미끼 프로세스 잔류 수정 (반례 C7, Issue #16)
-- [ ] 외부 요청의 내부 경로(`/__*`) 차단 (`/__health` 미끼 정체 노출, `/__hp/restore` 외부 호출)
+- [x] 외부 요청의 내부 경로(`/__*`) 차단 (`/__health` 미끼 정체 노출, `/__hp/restore` 외부 호출) (반례 C2·C3, PR #20)
+- [x] 요청 줄을 글자 그대로 중계해 타깃과 응답 일치 (반례 C9, PR #27)
+- [ ] 외부 `/__hp/fork` 차단: 제어 포트(8081) 분리 (반례 C8, Issue #22)
 - [ ] (선택) Docker 컨테이너로 미끼 격리, CRIU 시도
 - [ ] 14주차 변수 실험: redaction 켬/끔에 따른 공격자 응답 시간
 
@@ -151,7 +158,8 @@ results/               compare.md(비교표·판정), raw_results.json (실행 �
 - **(수정 완료) Windows에서 미끼 프로세스가 남음 (반례 C7, Issue #16)**: 프록시가 강제 종료되면(Windows `terminate()`, POSIX SIGKILL) 미끼가 정리되지 않고 9101·9102를 점유했다. 미끼를 `proxy/decoy_launcher.py`로 감싸 띄워 부모가 종료되면 미끼도 정리되도록 고쳤고, Linux(WSL2)와 Windows 11에서 `check_orphan.py` 통과·데모 후 잔류 0개를 확인했다.
 - **타임아웃 직후 요청이 끊길 수 있음**: 타임아웃이 되면 세션 고정을 먼저 풀고 미끼를 재생성한다. 그 순간 그 미끼로 가던 요청이 있으면 연결이 끊길 수 있다. 이후 요청은 정상적으로 타깃으로 간다.
 - **(수정 완료) 이전 실행의 프록시가 남아 있으면 결과가 틀어짐 (Issue #17)**: 남은 프록시와 통신해 FAIL이 나오던 문제(실제로 12/15 발생). 이제 `run_demo.py`는 시작 전에 사용할 포트가 비어 있는지 확인하고, 이미 쓰이고 있으면 실행하지 않고 멈춘다. `logs/attacker.jsonl`도 실행마다 새로 만든다.
-- **내부 제어 경로가 외부에 열려 있음 (13주차 수정 예정)**: 미끼에 고정된 공격자가 `GET /__health`를 보내면 `decoy:honeypatched`가 돌아와 미끼임이 드러난다. 또 프록시가 외부에서 온 `/__hp/restore`를 미끼로 그대로 넘겨 공격자가 미끼 상태를 덮어쓸 수 있다.
+- **(수정 완료) 내부 제어 경로가 외부에 열려 있음 (반례 C2·C3, PR #20)**: 미끼에 고정된 공격자가 `GET /__health`를 보내면 `decoy:honeypatched`가 돌아와 미끼임이 드러났고, 외부에서 온 `/__hp/restore`가 미끼까지 전달되어 미끼 상태를 덮어쓸 수 있었다. 이제 프록시가 외부에서 온 `/__` 경로를 없는 경로와 같은 `404 not found`로 돌려준다. 외부 `/__hp/fork`(C8)는 제어 포트 분리로 수정 중이다.
+- **(수정 완료) 프록시가 요청 줄을 바꿔 타깃과 응답이 달라짐 (반례 C9, PR #27)**: 절대 URI나 조각(`#`)이 붙은 요청 줄을 프록시가 다시 만들면서 타깃에 직접 보낸 것과 다른 응답(연결 끊김 등)을 돌려줘 프록시의 존재가 드러났다. 이제 요청 줄을 글자 그대로 중계해 타깃과 같은 응답을 돌려준다.
 
 ### 재현 기록
 
