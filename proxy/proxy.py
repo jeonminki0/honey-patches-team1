@@ -1,6 +1,6 @@
 """리버스 프록시 + 미끼 풀 관리 (원논문 3절 Reverse Proxy / LXC Controller 대응).
 - 평소: 요청을 타깃으로 전달 (페이로드를 검사하지 않음)
-- 타깃이 /__hp/fork 요청 → 미끼 acquire → 상태 restore → 세션을 미끼에 고정
+- 타깃이 /__hp/fork 요청(제어 포트) → 미끼 acquire → 상태 restore → 세션을 미끼에 고정
 - 타깃 응답에 X-HP-Forked 가 있으면 같은 요청을 미끼로 재전송(replay)
 - 미끼로 간 요청, 위반 입력, 형식이 깨진 요청을 attacker.jsonl 에 기록
   (타깃 모드, 입력 길이(바이트), 응답 길이, 비밀 노출 수)
@@ -18,6 +18,10 @@ LOCK = threading.Lock()
 PINNED = {}                            # session_id -> decoy port
 TARGET_MODE = None                     # 타깃 모드(unpatched/patched/honeypatched). 첫 요청 때 읽는다
 LAST_SEEN = {}                         # session_id -> 미끼에 고정된 세션의 마지막 요청 시각
+
+# 내부 제어 포트. honeypatch/hp.py 의 hp_fork() 와 똑같은 식으로 읽는다. 한쪽만 바뀌면
+# fork 가 열리지 않은 포트로 가서 허니패치가 전부 깨지므로 식을 맞춰 둔다.
+CONTROL_PORT = getattr(config, "CONTROL_PORT", None)
 
 def dlog(event, **kw):
     """방어자 내부 로그 (공격자 응답과 분리해 기록)."""
@@ -119,7 +123,9 @@ def target_mode():
         pass                                    # 타깃이 아직 안 떴으면 다음 요청에서 다시 읽는다
     return TARGET_MODE or "unknown"
 
-class H(BaseHTTPRequestHandler):
+class Base(BaseHTTPRequestHandler):
+    """공개 포트와 제어 포트가 함께 쓰는 부분."""
+
     def log_message(self, *a):
         pass
 
@@ -131,6 +137,13 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _not_found(self):
+        """타깃이 모르는 경로에 주는 것과 같은 404.
+
+        Content-Type 까지 타깃의 404 와 같게 맞춘다(server/app.py 의 _send 기본값).
+        본문만 같고 헤더가 다르면 헤더로 프록시의 응답임이 구분된다."""
+        return self._reply(404, b"not found", {"Content-Type": "application/octet-stream"})
 
     def _fork(self, raw):
         msg = json.loads(raw)
@@ -149,20 +162,25 @@ class H(BaseHTTPRequestHandler):
         dlog("fork_ok", session=sid, decoy=port)
         self._reply(200, b"forked")
 
+class H(Base):
+    """공개 포트. 공격자가 닿는 유일한 포트라고 전제한다(반례 C10)."""
+
     def _handle(self, method):
         raw = self.rfile.read(int(self.headers.get("Content-Length", 0))) if method == "POST" else None
-        if self.path == "/__hp/fork":
+        if CONTROL_PORT is None and self.path == "/__hp/fork":
+            # config 에 CONTROL_PORT 가 없는 동안은 전과 같이 공개 포트에서 받는다.
+            # 제어 포트가 생기기 전에 이 줄을 지우면 fork 가 아무 데도 닿지 않아
+            # 허니패치가 전부 깨진다(hp.py 도 같은 조건으로 공개 포트에 보낸다).
             return self._fork(raw)
         if self.path.startswith("/__"):
             # 내부 제어 경로는 밖으로 열지 않는다. 타깃이나 미끼로 넘기면
             # /__health 로 미끼 정체가 드러나고(원논문 7절의 환경 차이 탐지),
             # /__hp/restore 로 공격자가 미끼 상태를 덮어쓸 수 있다.
+            # 제어 포트가 생긴 뒤에는 /__hp/fork 도 여기서 막힌다(반례 C8).
             # 타깃이 모르는 경로에 주는 것과 똑같은 404 로 답해 구분되지 않게 한다.
-            # Content-Type 까지 타깃의 404 와 같게 맞춘다(server/app.py 의 _send 기본값).
-            # 본문만 같고 헤더가 없으면 헤더로 구분된다.
             dlog("blocked", session=self.headers.get("X-Session-Id", "anonymous"),
                  method=method, path=self.path)
-            return self._reply(404, b"not found", {"Content-Type": "application/octet-stream"})
+            return self._not_found()
         sid = self.headers.get("X-Session-Id", "anonymous")
         hdr = {"X-Session-Id": sid, "Content-Type": self.headers.get("Content-Type", "application/json")}
         port = PINNED.get(sid, config.TARGET_PORT)
@@ -175,7 +193,7 @@ class H(BaseHTTPRequestHandler):
             # 주므로 같은 응답을 돌려준다. 방어자 로그에는 사유를 남긴다.
             dlog("relay_fail", session=sid, method=method, path=self.path[:200],
                  error=type(e).__name__)
-            return self._reply(404, b"not found", {"Content-Type": "application/octet-stream"})
+            return self._not_found()
         dlog("route", session=sid, to="decoy" if port != config.TARGET_PORT else "target", status=st)
         if rh.get("X-HP-Forked") == "1":                 # 타깃이 미끼로 넘김 → 재전송
             port = PINNED[sid]
@@ -203,9 +221,31 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         self._handle("POST")
 
+class Control(Base):
+    """내부 제어 포트. 타깃의 hp_fork() 가 보내는 /__hp/fork 만 받는다 (반례 C8).
+
+    원논문 3절은 CR-Controller 와 CR-Service 가 유닉스 도메인 소켓으로 이야기한다.
+    제어 경로를 공개 경로에 두지 않는다는 점만 축소 구현에서 따라 쓴 것이다.
+    127.0.0.1 에만 바인딩하지만, 이 구현은 타깃(9000)과 미끼(9101, 9102)도 모두
+    127.0.0.1 에 열려 있다. 그래서 이 분리는 "공격자는 공개 포트에만 닿는다"는
+    위협 모델 전제(반례 C10, Issue #24) 위에서만 뜻이 있다."""
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path == "/__hp/fork":
+            return self._fork(raw)
+        dlog("control_reject", method="POST", path=self.path[:200])
+        return self._not_found()
+
+    def do_GET(self):
+        dlog("control_reject", method="GET", path=self.path[:200])
+        return self._not_found()
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=config.PROXY_PORT)
+    ap.add_argument("--control-port", type=int, default=CONTROL_PORT,
+                    help="내부 제어 포트(/__hp/fork). 없으면 제어 포트를 열지 않고 공개 포트에서 받는다")
     a = ap.parse_args()
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     os.makedirs(os.path.dirname(ATTACK_LOG_PATH), exist_ok=True)
@@ -213,9 +253,18 @@ def main():
     pool.start_all()                                   # 미끼 프로세스는 pool이 띄우고 관리
     threading.Thread(target=_reaper, daemon=True).start()   # 미끼 세션 타임아웃 감시
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))   # terminate() 시 미끼도 함께 정리
+    ctl = None
+    if a.control_port is not None:
+        # 공개 포트보다 먼저 띄운다. 타깃은 공격을 받자마자 fork 를 보내므로,
+        # 제어 포트가 아직 안 열려 있으면 그 fork 가 실패한다.
+        ctl = ThreadingHTTPServer((config.HOST, a.control_port), Control)
+        threading.Thread(target=ctl.serve_forever, daemon=True).start()
+        dlog("control_up", port=a.control_port)
     try:
         ThreadingHTTPServer((config.HOST, a.port), H).serve_forever()
     finally:
+        if ctl is not None:
+            ctl.server_close()                              # 제어 포트를 놓아준다
         pool.stop_all()
 
 if __name__ == "__main__":
