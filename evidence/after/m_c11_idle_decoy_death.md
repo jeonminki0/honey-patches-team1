@@ -63,6 +63,21 @@ python3 tests/decoy_pool/check_idle_death.py     # 방법 B
 | 수정 전 | `ok: true` (새 미끼 등록) | `{9101: …}` 남음 | **9101 점유** (프로세스가 끝날 때 C7 파이프 EOF로 정리됨) |
 | 수정 후 | `ok: false` (새 미끼 바로 정리) | `{}` | 없음 |
 
+**리뷰 반영 (PR #42, 김영석 리뷰):** 위 처리에도 틈이 남아 있었다. `release()`가 기존 미끼를 정리(destroy)하는 동안 `stop_all()`이 끝나면, 그 **뒤에** `_spawn()`이 새 미끼를 띄웠다. 또 정리 중인 기존 미끼는 `PROCS`에서 빠져 있어 `stop_all()`이 반환될 때 아직 살아 있었다.
+
+- 시각을 찍어 확인한 순서(수정 전): `release`가 기존 미끼 정리 시작(0.13초), `stop_all` 호출과 반환(0.23초), 기존 미끼 정리 끝(1.63초), **`_spawn(9101)`(1.63초, stop_all 반환 뒤)**, 새 미끼 정리(1.74초).
+- 고친 내용:
+  - "`_stopping`인가" 확인, `_spawn()`, `PROCS` 등록을 같은 LOCK 안에서 한다. `stop_all()`이 먼저 시작했으면 새 미끼를 띄우지 않고, 나중에 시작하면 등록된 새 미끼를 `stop_all()`이 정리한다.
+  - 정리 중인 기존 launcher는 `_DYING`에 두어 `stop_all()`이 함께 닫고 기다린다.
+- destroy → clone → start 순서와 C7(파이프 EOF) 정리는 그대로다.
+
+임시 시험(커밋하지 않음, 각 2~3회):
+
+| 시험 | 수정 전 (`ffb1c83`) | 수정 후 |
+|---|---|---|
+| destroy 중 `stop_all()` (기존 미끼 정리를 1.5초 늦춤) | FAIL: `stop_all()` 반환 시 기존 미끼 살아 있음, 반환 뒤 `_spawn` 1회, 9101 점유 | PASS: 반환 시 기존 미끼 정리됨, 반환 뒤 `_spawn` 0회, 점유 없음 (`release` 로그 `skipped: stopping`) |
+| 기동 대기 중 `stop_all()` (기동 대기를 0.8초 늦춤) | FAIL: `stop_all()` 반환 직후 9101 점유 | PASS: 반환 직후 점유 없음, `PROCS` 빈 상태 |
+
 ## 관찰
 1. **`acquire()`가 launcher의 `poll()`로 죽은 미끼를 건너뛴다.**
    - 미끼(`server/app.py`)가 죽으면 launcher가 곧바로 끝난다(`decoy_launcher.py`의 `watch_child`). 그래서 끝난 launcher가 곧 죽은 미끼다.
