@@ -2,7 +2,9 @@
 
 ## 우지민 리뷰(Claude Code 실행) 결과
 
-Claude Code가 Ubuntu WSL2, Python 3.12.3에서 `c12_negative_length_log.py`를 실행했다. 검증 대상은 `main`(`116d24d`)에 #42, #44, #45, #46을 적용한 작업 트리이며, 리뷰 대상인 #45 커밋은 `dd18657`이다. 실행 명령은 리뷰에 기재돼 있다. 통합 작업 트리의 커밋 해시와 스크립트의 표준 출력 원문은 리뷰에 첨부되지 않았다. 아래 표는 리뷰에서 보고한 집계다. [우지민의 #45 리뷰](https://github.com/jeonminki0/honey-patches-team1/pull/45#pullrequestreview-6132262335)
+Claude Code가 Ubuntu WSL2, Python 3.12.3에서 `c12_negative_length_log.py`를 실행했다. 검증 대상은 `main`(`116d24d`)에 #42, #44, #45, #46을 적용한 작업 트리이며, 리뷰 대상인 #45 커밋은 `dd18657`이다. 통합 작업 트리의 커밋 해시와 스크립트의 표준 출력 원문은 리뷰에 첨부되지 않았다. 아래 표는 리뷰에서 보고한 집계다. [우지민의 #45 리뷰](https://github.com/jeonminki0/honey-patches-team1/pull/45#pullrequestreview-6132262335)
+
+실행 명령과 통합 재검증 결과는 승인 리뷰에 기록돼 있다. [우지민의 #45 승인 리뷰](https://github.com/jeonminki0/honey-patches-team1/pull/45#pullrequestreview-6134497941)
 
 | 모드 | 음수 길이 요청 로그 추가 | 선언 길이가 실제 길이보다 큰 대조 요청 로그 추가 | 정상 요청 로그 추가 |
 |---|---:|---:|---:|
