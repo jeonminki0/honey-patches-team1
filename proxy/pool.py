@@ -1,6 +1,7 @@
 """미끼 풀 관리 (원논문 3절 LXC Controller 대응).
 - start_all(): 미끼 서버 프로세스를 config.DECOY_PORTS 마다 하나씩 띄움
-- acquire():   사용 가능한 미끼 포트를 하나 꺼냄 (없으면 None)
+- acquire():   사용 가능한 미끼 포트를 하나 꺼냄 (없으면 None). 풀에서 놀던 미끼가 죽어 있으면 건너뛰고
+               백그라운드에서 다시 띄운다 (C11, Issue #28). 확인은 poll()만 해서 공격 응답 시간이 늘지 않는다
 - release(p):  해당 미끼 프로세스 종료(destroy) → 같은 포트로 새로 띄움(clone·start) → 풀에 되돌림
 - stop_all():  모든 미끼 프로세스 종료
 미끼는 proxy/decoy_launcher.py로 감싸 띄운다 (C7, Issue #16). pool은 launcher의 stdin 파이프를 쥐고 있고,
@@ -19,6 +20,8 @@ _log = lambda event, **kw: None        # proxy.py가 dlog를 넘겨 줌 (방어�
 LAUNCHER = os.path.join(ROOT, "proxy", "decoy_launcher.py")
 WINDOWS = os.name == "nt"
 STOP_TIMEOUT = 5.0                     # 파이프를 닫은 뒤 launcher가 끝나기를 기다리는 시간(초)
+_stopping = False                      # stop_all() 뒤에는 release()가 미끼를 새로 띄우지 않는다
+_DYING = set()                         # release()가 PROCS에서 꺼내 정리 중인 launcher (stop_all()도 기다린다)
 
 def init(log=None):
     global _log
@@ -79,14 +82,18 @@ def _kill(proc):
 
 def start_all():
     """미끼 프로세스를 모두 띄운다 (기동 완료를 기다리지는 않음)."""
+    global _stopping
     with LOCK:
+        _stopping = False
         for p in config.DECOY_PORTS:
             if p not in PROCS:
                 PROCS[p] = _spawn(p)
 
 def stop_all():
+    global _stopping
     with LOCK:
-        procs = list(PROCS.values())
+        _stopping = True                     # 이후 release()는 새 미끼를 띄우지 않는다
+        procs = list(PROCS.values()) + list(_DYING)   # release()가 정리 중인 launcher도 함께 기다린다
         PROCS.clear()
     for proc in procs:                       # 파이프를 먼저 모두 닫고(동시에 정리 시작) 하나씩 기다림
         _close(proc)
@@ -94,23 +101,60 @@ def stop_all():
         _finish(proc)
 
 def acquire():
-    """사용 가능한 미끼 포트 하나를 꺼낸다. 풀이 비었으면 None."""
+    """사용 가능한 미끼 포트 하나를 꺼낸다. 풀이 비었으면 None.
+
+    풀에서 놀던 미끼가 죽었는지 launcher의 poll()로만 확인한다 (C11, Issue #28). 미끼(server/app.py)가 죽으면
+    launcher도 곧바로 끝나므로(decoy_launcher.py의 watch_child), 끝난 launcher의 포트는 건너뛰고 백그라운드에서
+    release()로 다시 띄운다. poll()은 기다리지 않는 상태 조회라 공격 응답 경로에 시간이 거의 더해지지 않는다.
+    여기서 미끼를 직접 띄우면 기동 대기(약 0.6초)가 공격 응답 시간에 실려 원논문 7절의 시간 기반 탐지 경로가
+    생기므로 하지 않는다(PR #35에서 release를 별도 스레드로 뺀 것과 같은 이유)."""
+    dead = []
+    port = None
     with LOCK:
-        return AVAILABLE.pop(0) if AVAILABLE else None
+        while AVAILABLE:
+            p = AVAILABLE.pop(0)
+            proc = PROCS.get(p)
+            if proc is not None and proc.poll() is not None:
+                dead.append((p, proc.pid, proc.returncode))   # 풀에서 빼 둔다 → release()가 받아 준다
+                continue
+            port = p
+            break
+    for p, pid, rc in dead:
+        _log("decoy_dead_idle", decoy=p, pid=pid, returncode=rc)
+        threading.Thread(target=release, args=(p,), kwargs={"reason": "dead_idle"}, daemon=True).start()
+    return port
 
 def release(port, reason="manual"):
-    """destroy → clone → start 후 풀에 되돌린다. 재기동에 성공하면 True."""
+    """destroy → clone → start 후 풀에 되돌린다. 재기동에 성공하면 True.
+
+    stop_all()과 겹쳐도 종료 뒤에 미끼가 남거나 새로 뜨지 않게 한다 (PR #42 리뷰).
+    - destroy 중인 기존 launcher는 _DYING에 두어 stop_all()이 함께 닫고 기다린다.
+    - "_stopping인가" 확인과 _spawn(), PROCS 등록을 같은 LOCK 안에서 한다. 그러면 stop_all()이
+      먼저 시작했으면 새 미끼를 띄우지 않고, 나중에 시작하면 PROCS에 등록된 새 미끼를 stop_all()이 정리한다."""
     with LOCK:
-        if port in AVAILABLE or port not in config.DECOY_PORTS:
-            return False                     # 이미 풀에 있거나 미끼 포트가 아님
+        if _stopping or port in AVAILABLE or port not in config.DECOY_PORTS:
+            return False                     # 종료 중이거나, 이미 풀에 있거나, 미끼 포트가 아님
         old = PROCS.pop(port, None)
-    _kill(old)                               # destroy: 공격자 상태가 남은 프로세스 제거
-    new = _spawn(port)                       # clone·start: 깨끗한 미끼를 같은 포트로
+        if old is not None:
+            _DYING.add(old)
+    try:
+        _kill(old)                           # destroy: 공격자 상태가 남은 프로세스 제거
+    finally:
+        with LOCK:
+            _DYING.discard(old)
+            new = None if _stopping else _spawn(port)   # clone·start: 확인과 시작 사이에 틈이 없다
+            if new is not None:
+                PROCS[port] = new            # 등록해 두면 이후의 stop_all()이 정리한다
+    if new is None:                          # destroy하는 사이 stop_all()이 시작됨 → 새로 띄우지 않음
+        _log("release", decoy=port, reason=reason, ok=False,
+             old_pid=old.pid if old else None, new_pid=None, skipped="stopping")
+        return False
     ok = _wait_up(port)
     with LOCK:
-        PROCS[port] = new
-        if ok:
+        mine = (not _stopping) and PROCS.get(port) is new   # 기동 대기 중 stop_all()이 정리했으면 False
+        if mine and ok:
             AVAILABLE.append(port)
+    ok = ok and mine
     _log("release", decoy=port, reason=reason, ok=ok,
          old_pid=old.pid if old else None, new_pid=new.pid)
     return ok

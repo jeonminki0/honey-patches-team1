@@ -1,0 +1,122 @@
+# m. C11 남은 부분: 풀에서 놀고 있던 미끼가 죽으면 풀이 감지하지 못함 (Issue #28), 수정 후
+
+- 기준 커밋: `c75ee4c` (브랜치 `fix/c11-pool-health`, `proxy/pool.py`만 수정) · 실행 환경: Ubuntu (WSL2), Python 3.12.3
+- 확인 스크립트: [`tests/decoy_pool/check_idle_death.py`](../../tests/decoy_pool/check_idle_death.py) · 수정 전: [`evidence/before/m_c11_idle_decoy_death.md`](../before/m_c11_idle_decoy_death.md)
+
+## 입력
+수정 전과 같다. 허니패치 모드, 미끼 풀 2개(9101, 9102), 제어 포트 8081, 공개 포트(8080) 경유 `POST /heartbeat`.
+
+| 단계 | 내용 |
+|---|---|
+| 1 | 기준 공격 `idle-base` `{"payload":"hi","length":64}`, 그 미끼는 release로 되돌림 → 풀 `[9102, 9101]` |
+| 2 | 다음에 배정될 미끼 9102를 죽인다. 풀에는 알리지 않는다 |
+| 3 | 곧바로 공격 `idle-attacker-1` hi/64 |
+| 4 | 5초 안에 9102가 다시 떴는지, 풀 목록 |
+| 5 | 공격 1의 미끼를 되돌린 뒤 새 공격자 2명(`idle-cap-1`, `idle-cap-2`) hi/64 |
+| 6 | 정상 사용자 `user-normal` `{"payload":"hello","length":5}` |
+
+미끼를 죽이는 방법도 수정 전과 같은 두 가지(A. Linux `server/app.py` PID SIGKILL, B. launcher 파이프 닫기)로 돌렸고 결과가 같았다.
+
+## 실행 명령
+```bash
+python3 tests/decoy_pool/check_idle_death.py     # 방법 B
+# 방법 A는 수정 전과 같은 임시 래퍼(kill_idle_decoy()만 Linux PID SIGKILL로 바꿈, 커밋하지 않음)
+```
+
+## 출력 (방법 A)
+
+| 단계 | 수정 전 | 수정 후 |
+|---|---|---|
+| 2 미끼 9102 종료 | launcher 종료 코드 0, 풀 목록 `[9102, 9101]` 그대로 | 같음 (종료 자체는 같다) |
+| 3 공격 1 | **400 `bad heartbeat`**, fork 로그 없음 | **200, 64B, 진짜 비밀 0, `fork_ok decoy=9101`**. 같은 순간 `decoy_dead_idle decoy=9102` 기록 |
+| 4 5초 안 | 9102 돌아오지 않음, 풀 `[9101]` | 9102가 **새 pid로 다시 뜸**(4192 → 4218), `/__health` 200, 풀 `[9102]` (9101은 공격 1이 사용 중) |
+| 5 풀 크기 확인 | 1명만 미끼, 2번째 `fork_fail decoy pool empty`·400 | **2명 모두 미끼** (`fork_ok` 9102, 9101) |
+| 6 정상 사용자 | 200 `hello` | 200 `hello` |
+
+`check_idle_death.py` 판정: 수정 전 **2/5** → 수정 후 **5/5** (종료 코드 0).
+
+| 확인 항목 | 수정 전 | 수정 후 |
+|---|---|---|
+| 미끼가 죽은 직후의 공격도 살아 있는 미끼로 (200, fork_ok, 비밀 0) | FAIL (400) | PASS (200, 9101) |
+| 응답 시간이 기준 + 300ms 안 | PASS | PASS |
+| 죽은 포트가 5초 안에 새 프로세스로 풀에 돌아옴 | FAIL | PASS |
+| 새 공격자 2명(풀 크기)이 모두 미끼를 받음 | FAIL | PASS |
+| 정상 사용자는 영향 없음 | PASS | PASS |
+
+### 응답 시간 (방법 B, 각 7회, 같은 스크립트)
+
+| | 기준 공격 (기동 직후 첫 공격, fork 포함) | 미끼가 죽은 직후의 공격 |
+|---|---|---|
+| 수정 전 (`502b9e5`) | 중앙값 25ms, 범위 22~35ms | 중앙값 **11ms**, 범위 9~17ms (7회 모두 400, fork 없음) |
+| 수정 후 (`c75ee4c`) | 중앙값 25ms, 범위 20~32ms | 중앙값 **7ms**, 범위 5~11ms (7회 모두 200, fork 포함) |
+
+- 죽은 직후의 공격이 수정 후에도 늘지 않았다. 수정 후에는 fork까지 하는데도 수정 전(실패 경로)보다 짧다.
+- 기준 공격은 기동 직후 첫 연결이라 더 길다. 같은 실행에서 이후의 정상적인 미끼 공격(5단계)은 6~8ms로, 죽은 직후 공격(7ms)과 같은 수준이다.
+- 재기동(약 0.6초)은 요청 처리 밖의 스레드에서 일어나므로 응답 시간에 실리지 않는다(원논문 §7 응답 시간 탐지).
+
+### stop_all() 중 재기동 (`_stopping`)
+
+`release()`가 새 미끼의 기동을 기다리는 사이 `stop_all()`을 부르는 시험이다. 임시 시험 스크립트로, 기동 대기만 0.5초 늘려 확실히 겹치게 했다(커밋하지 않음).
+
+| | release 로그 | stop_all 뒤 `PROCS` | 미끼 포트 점유 |
+|---|---|---|---|
+| 수정 전 | `ok: true` (새 미끼 등록) | `{9101: …}` 남음 | **9101 점유** (프로세스가 끝날 때 C7 파이프 EOF로 정리됨) |
+| 수정 후 | `ok: false` (새 미끼 바로 정리) | `{}` | 없음 |
+
+**리뷰 반영 (PR #42, 김영석 리뷰):** 위 처리에도 틈이 남아 있었다. `release()`가 기존 미끼를 정리(destroy)하는 동안 `stop_all()`이 끝나면, 그 **뒤에** `_spawn()`이 새 미끼를 띄웠다. 또 정리 중인 기존 미끼는 `PROCS`에서 빠져 있어 `stop_all()`이 반환될 때 아직 살아 있었다.
+
+- 시각을 찍어 확인한 순서(수정 전): `release`가 기존 미끼 정리 시작(0.13초), `stop_all` 호출과 반환(0.23초), 기존 미끼 정리 끝(1.63초), **`_spawn(9101)`(1.63초, stop_all 반환 뒤)**, 새 미끼 정리(1.74초).
+- 고친 내용:
+  - "`_stopping`인가" 확인, `_spawn()`, `PROCS` 등록을 같은 LOCK 안에서 한다. `stop_all()`이 먼저 시작했으면 새 미끼를 띄우지 않고, 나중에 시작하면 등록된 새 미끼를 `stop_all()`이 정리한다.
+  - 정리 중인 기존 launcher는 `_DYING`에 두어 `stop_all()`이 함께 닫고 기다린다.
+- destroy → clone → start 순서와 C7(파이프 EOF) 정리는 그대로다.
+
+임시 시험(커밋하지 않음, 각 2~3회):
+
+| 시험 | 수정 전 (`ffb1c83`) | 수정 후 |
+|---|---|---|
+| destroy 중 `stop_all()` (기존 미끼 정리를 1.5초 늦춤) | FAIL: `stop_all()` 반환 시 기존 미끼 살아 있음, 반환 뒤 `_spawn` 1회, 9101 점유 | PASS: 반환 시 기존 미끼 정리됨, 반환 뒤 `_spawn` 0회, 점유 없음 (`release` 로그 `skipped: stopping`) |
+| 기동 대기 중 `stop_all()` (기동 대기를 0.8초 늦춤) | FAIL: `stop_all()` 반환 직후 9101 점유 | PASS: 반환 직후 점유 없음, `PROCS` 빈 상태 |
+
+## 관찰
+1. **`acquire()`가 launcher의 `poll()`로 죽은 미끼를 건너뛴다.**
+   - 미끼(`server/app.py`)가 죽으면 launcher가 곧바로 끝난다(`decoy_launcher.py`의 `watch_child`). 그래서 끝난 launcher가 곧 죽은 미끼다.
+   - `poll()`은 기다리지 않는 프로세스 상태 조회다. Windows·macOS·Linux에서 같은 코드로 동작하고, 운영체제 명령을 쓰지 않는다.
+2. **죽은 포트는 버리지 않고 백그라운드에서 다시 띄운다.**
+   - 풀에서 뺀 뒤 기존 `release(port, reason="dead_idle")`을 별도 스레드로 돌린다. 그래서 destroy → clone → start 순서와 `release` 로그 형식이 그대로다.
+   - 방어자 로그에 `decoy_dead_idle`(죽은 launcher pid와 종료 코드), 이어서 `release reason=dead_idle`이 남는다.
+3. **공격자 쪽에서는 차이가 보이지 않는다.** 미끼가 죽은 직후의 공격도 다른 공격과 같은 200·64B(가짜 값)를 받고, 응답 시간도 같은 수준이다.
+4. **C7은 그대로다.** `check_orphan` PASS(프록시 강제 종료 후 미끼 잔류 0). `stop_all()` 뒤 진행 중이던 재기동이 새 미끼를 남기던 틈도 `_stopping`으로 막았다.
+5. **남은 한계 (이 수정 범위 밖):**
+   - (a) 풀에서 놀던 미끼가 **모두 동시에** 죽으면, 재기동이 끝날 때까지(약 0.6초) 온 공격은 `decoy pool empty`로 fork에 실패한다. 이때 원래 패치 동작인 400을 받는다.
+   - (b) `poll()` 확인과 프록시의 restore 중계 사이(수 ms)에 미끼가 죽는 경우, 그리고 **살아 있지만 응답하지 않는** 미끼는 이 확인으로 못 잡는다. 프록시 `_fork()`의 restore 중계 실패를 처리하는 안전장치가 필요하다(`proxy/proxy.py`, 별도 Issue).
+
+## 회귀 (수정 후, 같은 환경)
+- `python3 demo/run_demo.py`: **15/15 통과**
+- `python3 demo/run_extra.py`: **16/17 통과** (남은 FAIL: `C5-session-spoofing`, 의도된 결과)
+- `tests/decoy_pool/`: `check_release` 6/6, `check_files` 5/5, `check_timeout` 6/6, `check_orphan` PASS, `check_idle_death` 5/5
+- `evidence/after/decoy_death_parity.py`(C11 프록시 쪽, 고정된 미끼 사망): 3건 중 0건 어김
+- 실행 후 남은 프로세스 0, 8080·8081·9000·9101·9102 점유 없음
+
+## 로그 발췌 (방법 A, 시각 `t` 제외)
+
+defender.jsonl:
+```json
+{"event": "fork_ok", "session": "idle-base", "decoy": 9101}
+{"event": "route", "session": "idle-base", "to": "target", "status": 200}
+{"event": "route", "session": "idle-base", "to": "decoy", "status": 200, "replay": true}
+{"event": "release", "decoy": 9101, "reason": "check", "ok": true, "old_pid": 4191, "new_pid": 4210}
+{"event": "decoy_dead_idle", "decoy": 9102, "pid": 4192, "returncode": 0}
+{"event": "fork_ok", "session": "idle-attacker-1", "decoy": 9101}
+{"event": "route", "session": "idle-attacker-1", "to": "target", "status": 200}
+{"event": "route", "session": "idle-attacker-1", "to": "decoy", "status": 200, "replay": true}
+{"event": "release", "decoy": 9102, "reason": "dead_idle", "ok": true, "old_pid": 4192, "new_pid": 4218}
+{"event": "release", "decoy": 9101, "reason": "check", "ok": true, "old_pid": 4210, "new_pid": 4227}
+{"event": "fork_ok", "session": "idle-cap-1", "decoy": 9102}
+{"event": "route", "session": "idle-cap-1", "to": "target", "status": 200}
+{"event": "route", "session": "idle-cap-1", "to": "decoy", "status": 200, "replay": true}
+{"event": "fork_ok", "session": "idle-cap-2", "decoy": 9101}
+{"event": "route", "session": "idle-cap-2", "to": "target", "status": 200}
+{"event": "route", "session": "idle-cap-2", "to": "decoy", "status": 200, "replay": true}
+{"event": "route", "session": "user-normal", "to": "target", "status": 200}
+```
