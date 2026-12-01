@@ -22,6 +22,7 @@ LAST_SEEN = {}                         # session_id -> 미끼에 고정된 세�
 # 내부 제어 포트. honeypatch/hp.py 의 hp_fork() 와 똑같은 식으로 읽는다. 한쪽만 바뀌면
 # fork 가 열리지 않은 포트로 가서 허니패치가 전부 깨지므로 식을 맞춰 둔다.
 CONTROL_PORT = getattr(config, "CONTROL_PORT", None)
+RESTORE_TIMEOUT = 2.0                  # 타깃의 hp_fork() 대기 한도(5초)보다 짧게
 
 def dlog(event, **kw):
     """방어자 내부 로그 (공격자 응답과 분리해 기록)."""
@@ -103,7 +104,7 @@ def _reaper():
         time.sleep(max(0.2, min(1.0, config.DECOY_TIMEOUT / 4)))
         reap_idle()
 
-def forward(port, method, path, body, headers):
+def forward(port, method, path, body, headers, *, timeout=10):
     """요청 줄의 경로를 받은 글자 그대로 중계한다 (반례 C9).
 
     전에는 urllib 로 "http://host:port" + path 를 이어 붙였다. 그러면 urllib 가
@@ -112,7 +113,7 @@ def forward(port, method, path, body, headers):
       - 조각이 붙은 경로(/heartbeat#x): urllib 가 #x 를 떼고 /heartbeat 로 보냄
     http.client 는 putrequest 에 넘긴 경로를 요청 줄에 그대로 싣는다.
     4xx, 5xx 를 예외로 올리지 않으므로 상태 코드를 그대로 받는다."""
-    conn = http.client.HTTPConnection(config.HOST, port, timeout=10)
+    conn = http.client.HTTPConnection(config.HOST, port, timeout=timeout)
     try:
         conn.request(method, path, body if method == "POST" else None, headers)
         r = conn.getresponse()
@@ -163,9 +164,17 @@ class Base(BaseHTTPRequestHandler):
         if port is None:
             dlog("fork_fail", session=sid, reason="decoy pool empty")
             return self._reply(503, b"no decoy")
-        st, _, _ = forward(port, "POST", "/__hp/restore", raw, {"Content-Type": "application/json"})
+        try:
+            st, _, _ = forward(port, "POST", "/__hp/restore", raw,
+                               {"Content-Type": "application/json"}, timeout=RESTORE_TIMEOUT)
+        except (OSError, http.client.HTTPException) as exc:
+            st = type(exc).__name__
         if st != 200:
-            dlog("fork_fail", session=sid, reason=f"restore {st}")
+            try:
+                dlog("fork_fail", session=sid, reason=f"restore {st}")
+            finally:
+                threading.Thread(target=pool.release, args=(port,),
+                                 kwargs={"reason": "restore_fail"}, daemon=True).start()
             return self._reply(503, b"restore failed")
         with LOCK:
             PINNED[sid] = port
