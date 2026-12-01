@@ -78,6 +78,32 @@ python3 tests/decoy_pool/check_idle_death.py     # 방법 B
 | destroy 중 `stop_all()` (기존 미끼 정리를 1.5초 늦춤) | FAIL: `stop_all()` 반환 시 기존 미끼 살아 있음, 반환 뒤 `_spawn` 1회, 9101 점유 | PASS: 반환 시 기존 미끼 정리됨, 반환 뒤 `_spawn` 0회, 점유 없음 (`release` 로그 `skipped: stopping`) |
 | 기동 대기 중 `stop_all()` (기동 대기를 0.8초 늦춤) | FAIL: `stop_all()` 반환 직후 9101 점유 | PASS: 반환 직후 점유 없음, `PROCS` 빈 상태 |
 
+**리뷰 반영 2차 (PR #42, 김영석 리뷰 2026-12-01 14:43):** 위 수정에도 `release()`의 기존 미끼 정리(`_kill(old)`)가 **예외로 끝나면** `finally`에서 곧바로 `_spawn(port)`이 실행됐다. 기존 launcher·미끼가 끝났는지 확인하지 않은 채 같은 포트에 새 미끼를 띄운 것이다. 이때 기존 launcher는 `_DYING`에서도 빠져, `stop_all()`도 정리하지 못했다. 실제 코드에서는 강제 종료 직전 로그(`decoy_force_kill`)의 I/O 예외로 이 경로에 들어간다.
+
+- 고친 내용 (`proxy/pool.py`, main `4358c5a` 기준 브랜치 `fix/c11-release-kill-failure`):
+  - (a) `_kill(old)`의 예외를 잡고, 기존 launcher가 끝났는지(`poll()`), 같은 세션의 미끼(`server/app.py`)가 끝났는지(POSIX `killpg(pid, 0)`), 포트가 비었는지(bind 시도)를 `GONE_TIMEOUT`(2초) 안에서 확인한다. 셋 다 확인된 뒤에만 `_spawn()`한다.
+  - (b) 확인되지 않으면 기존 마지막 수단(Windows `taskkill /T /F`, POSIX `terminate` 후 `killpg SIGKILL`)을 한 번 더 하고 다시 확인한다. 이번에는 launcher가 이미 끝났어도 세션에 남은 미끼까지 `killpg`한다.
+  - (c) 그래도 확인되지 않으면 새 미끼를 띄우지 않는다. 포트는 풀(`AVAILABLE`·`PROCS`)에서 빠진 채로 두고, 기존 launcher는 `_DYING`에 남겨 `stop_all()`이 정리하게 한다. 방어자 로그: `release ok=false, skipped="old_not_stopped", error=...`.
+  - 방어자 로그 쓰기를 `_note()`로 감싸, 로그 I/O 오류가 정리·재기동 흐름을 끊지 않게 했다. 예외가 있었던 `release`에만 `error` 필드가 붙는다.
+- 그대로인 것:
+  - `release()`는 지금처럼 백그라운드(proxy의 스레드, `reap_idle`, `acquire()`의 스레드)에서만 돈다. 확인 대기는 그 스레드에만 붙고, `acquire()`와 공격 응답 경로에는 붙지 않는다.
+  - 정상 정리 경로에서는 확인이 바로 통과해 추가 대기가 없다.
+  - C7 파이프 EOF 정리, `_stopping`·`_DYING` 처리, destroy → clone → start 순서도 그대로다. 종료 확인과 `_spawn()`, `PROCS` 등록은 여전히 같은 LOCK 안에서 한다.
+
+임시 재현 시험(커밋하지 않음, Linux WSL2, Python 3.10): 공격자에게 배정된 9101을 `release()`한다. `_spawn()`을 감싸, 호출 순간의 기존 launcher `poll()`과 9101 점유를 기록한다.
+
+| 변형 | 수정 전 (`4358c5a`) | 수정 후 |
+|---|---|---|
+| A. 강제 종료 직전 로그가 OSError (`STOP_TIMEOUT=0`) | FAIL: `release`가 예외로 끝남. 기존 launcher 살아 있고 9101 점유 중에 `_spawn(9101)` | PASS: 기존 launcher 종료(rc 0)·포트 빈 뒤 `_spawn`, 새 미끼 1개만 풀에 복귀 |
+| B. 기존 launcher의 파이프 닫기가 OSError | FAIL: 위와 같음. `stop_all()` 뒤에도 기존 launcher·미끼가 고아로 남음 | PASS: 2초 확인 실패 → 강제 종료 재시도 → 종료 확인 뒤 `_spawn`, `stop_all()` 뒤 잔류 없음 (`release ok=true, error="OSError(...)"`) |
+| C. B + 강제 종료도 효과 없음 | FAIL: 기존이 살아 있는 채로 `_spawn`, `_DYING`에 없음, `stop_all()` 뒤 고아 | PASS: `_spawn` 0회, 9101은 풀에서 빠짐, 기존은 `_DYING`에 남음, `release ok=false skipped=old_not_stopped`, 이후 `stop_all()`이 정리 |
+
+합계: 수정 전 1/9, 수정 후 9/9. 수정 전 B·C의 고아는 시험이 직접 `killpg`로 치웠다.
+
+(c)로 빠진 포트는 지금은 프록시를 다시 띄울 때까지 돌아오지 않는다. 다시 시도하는 방법은 PR 설명에 제안으로 적었다.
+
+회귀 (2차 수정 후, 같은 환경): `run_demo` 15/15, `run_extra` 16/17 (남은 FAIL `C5-session-spoofing`), `check_idle_death` 5/5, `check_orphan` PASS, `check_release` 6/6, `check_timeout` 6/6, `check_files` 5/5, `decoy_death_parity` 3건 중 0건 어김. 실행 후 8080·8081·9000·9101·9102 점유 없음.
+
 ## 관찰
 1. **`acquire()`가 launcher의 `poll()`로 죽은 미끼를 건너뛴다.**
    - 미끼(`server/app.py`)가 죽으면 launcher가 곧바로 끝난다(`decoy_launcher.py`의 `watch_child`). 그래서 끝난 launcher가 곧 죽은 미끼다.
