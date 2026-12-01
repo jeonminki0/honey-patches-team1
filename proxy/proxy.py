@@ -68,7 +68,7 @@ def req_fields(raw):
         return out
     out["payload_len"] = payload_len
     out["declared_len"] = length
-    out["over"] = length - payload_len               # 0보다 크면 위반 입력
+    out["over"] = length - payload_len
     return out
 
 def touch(sid):
@@ -246,9 +246,10 @@ class H(Base):
         try:
             f = req_fields(raw)
             to_decoy = port != config.TARGET_PORT
+            violation = f.get("over", 0) > 0 or f.get("declared_len", 0) < 0
             # 미끼로 갔거나, 위반 입력이거나, 서버가 못 읽는 형식일 때만 남긴다.
             # 정상 사용자 요청과 내부 경로(/__)는 제외한다.
-            if not self.path.startswith("/__") and (to_decoy or f.get("over", 0) > 0 or f.get("malformed")):
+            if not self.path.startswith("/__") and (to_decoy or violation or f.get("malformed")):
                 alog("request", session=sid, mode=target_mode(), method=method, path=self.path,
                      to="decoy" if to_decoy else "target",
                      status=st, resp_len=len(body), leaks=count_leaks(body), **f)
