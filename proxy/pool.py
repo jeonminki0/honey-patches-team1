@@ -22,6 +22,7 @@ LAUNCHER = os.path.join(ROOT, "proxy", "decoy_launcher.py")
 WINDOWS = os.name == "nt"
 STOP_TIMEOUT = 5.0                     # 파이프를 닫은 뒤 launcher가 끝나기를 기다리는 시간(초)
 GONE_TIMEOUT = 2.0                     # release(): 기존 launcher·미끼 종료와 포트 비움을 확인하는 시간(초)
+FORCE_WAIT = 2.0                       # 강제 종료 뒤 종료를 기다리는 최대 시간(초). 넘으면 "종료 확인 실패"로 본다
 _stopping = False                      # stop_all() 뒤에는 release()가 미끼를 새로 띄우지 않는다
 _DYING = set()                         # release()가 PROCS에서 꺼내 정리 중인 launcher (stop_all()도 기다린다)
 
@@ -60,20 +61,44 @@ def _close(proc):
     except (OSError, AttributeError):
         pass
 
+def _group_alive(proc):
+    """POSIX: launcher의 프로세스 그룹(start_new_session으로 만든 세션)에 남은 프로세스가 있는가.
+    launcher가 먼저 끝나도 미끼(server/app.py)는 이 그룹에 남는다. Windows는 확인 수단이 없어 False (한계)."""
+    if WINDOWS:
+        return False
+    try:
+        os.killpg(proc.pid, 0)               # 신호 0: 존재 확인만
+        return True
+    except ProcessLookupError:
+        return False
+    except OSError:                          # 권한 오류 등 → 남아 있다고 본다
+        return True
+
 def _finish(proc):
-    """launcher가 끝나기를 기다린다. STOP_TIMEOUT 안에 안 끝날 때만 강제 종료."""
+    """launcher가 끝나기를 기다린다. STOP_TIMEOUT 안에 안 끝날 때만 강제 종료.
+    launcher가 끝났어도 같은 그룹에 미끼가 남아 있으면 강제 종료한다 (POSIX, PR #47 리뷰).
+    모든 기다림에 시간 제한이 있다. launcher와 그룹의 종료를 확인하면 True, FORCE_WAIT 안에 못 하면 False."""
     try:
         proc.wait(timeout=STOP_TIMEOUT)
-        return
+        if _group_alive(proc):               # launcher가 먼저 끝나 미끼만 남은 경우
+            _note("decoy_group_left", pid=proc.pid)
+            _force(proc)
     except subprocess.TimeoutExpired:
-        pass
-    _note("decoy_force_kill", pid=proc.pid)
-    _force(proc)
-    proc.wait()
+        _note("decoy_force_kill", pid=proc.pid)
+        _force(proc)
+    deadline = time.time() + FORCE_WAIT
+    while True:
+        done = proc.poll() is not None and not _group_alive(proc)
+        if done or time.time() >= deadline:
+            break
+        time.sleep(0.05)
+    if not done:
+        _note("decoy_stop_unconfirmed", pid=proc.pid)
+    return done
 
-def _force(proc, group=False):
-    """마지막 수단: launcher와 미끼를 함께 강제 종료한다.
-    group=True면 launcher가 이미 끝났어도 같은 세션에 남은 미끼까지 killpg로 끈다 (POSIX, release()의 재시도)."""
+def _force(proc):
+    """마지막 수단: launcher와 미끼를 함께 강제 종료한다. 기다림은 시간 제한이 있다.
+    POSIX는 launcher가 이미 끝났어도 같은 그룹에 남은 미끼까지 killpg로 끈다."""
     if WINDOWS:                             # terminate()는 launcher만 죽이므로 자식까지 트리째 종료
         subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -82,14 +107,13 @@ def _force(proc, group=False):
         proc.terminate()                    # launcher의 SIGTERM 처리가 미끼를 정리
         try:
             proc.wait(timeout=2)
-            if not group:
-                return
         except subprocess.TimeoutExpired:
             pass
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)  # launcher와 미끼(같은 세션)를 함께
-    except OSError:
-        pass
+    if proc.poll() is None or _group_alive(proc):
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # launcher와 미끼(같은 세션)를 함께
+        except OSError:
+            pass
 
 def _port_free(port):
     """포트에 아무도 bind하고 있지 않은지 (미끼 server/app.py와 같은 방식으로 bind해 본다)."""
@@ -104,17 +128,8 @@ def _port_free(port):
 
 def _gone(proc, port):
     """기존 launcher가 끝났고(poll), 같은 세션의 미끼도 끝났고(POSIX), 포트가 비었는지. 기다리지 않는다."""
-    if proc is not None:
-        if proc.poll() is None:
-            return False
-        if not WINDOWS:
-            try:
-                os.killpg(proc.pid, 0)           # 신호 0: 같은 세션(미끼 server/app.py)에 남은 프로세스가 있는가
-                return False
-            except ProcessLookupError:
-                pass
-            except OSError:                      # 권한 오류 등 → 남아 있다고 본다
-                return False
+    if proc is not None and (proc.poll() is None or _group_alive(proc)):
+        return False
     return _port_free(port)
 
 def _wait_gone(proc, port, timeout=GONE_TIMEOUT):
@@ -127,10 +142,11 @@ def _wait_gone(proc, port, timeout=GONE_TIMEOUT):
         time.sleep(0.05)
 
 def _kill(proc):
+    """파이프를 닫고 종료를 기다린다. 종료를 확인하면 True (proc이 없으면 True)."""
     if proc is None:
-        return
+        return True
     _close(proc)
-    _finish(proc)
+    return _finish(proc)
 
 def start_all():
     """미끼 프로세스를 모두 띄운다 (기동 완료를 기다리지는 않음)."""
@@ -149,8 +165,10 @@ def stop_all():
         PROCS.clear()
     for proc in procs:                       # 파이프를 먼저 모두 닫고(동시에 정리 시작) 하나씩 기다림
         _close(proc)
-    for proc in procs:
-        _finish(proc)
+    for proc in procs:                       # 그룹에 남은 미끼까지 확인한다. 확인 못 한 launcher는 _DYING에 남긴다
+        if _finish(proc):
+            with LOCK:
+                _DYING.discard(proc)
 
 def acquire():
     """사용 가능한 미끼 포트 하나를 꺼낸다. 풀이 비었으면 None.
@@ -188,7 +206,9 @@ def release(port, reason="manual"):
     - 기존 launcher가 끝나고(poll) 같은 세션의 미끼도 끝나고 포트가 비었는지 확인한 뒤에만 _spawn()
     - 확인되지 않으면 강제 종료(_force)를 한 번 더 하고 다시 확인
     - 그래도 안 되면 새 미끼를 띄우지 않는다. 포트는 풀에서 빠진 채로 두고, 기존 launcher는 _DYING에 남겨
-      stop_all()이 정리하게 한다 (release ok=false, skipped="old_not_stopped")."""
+      stop_all()이 정리하게 한다 (release ok=false, skipped="old_not_stopped").
+    destroy의 기다림은 모두 시간 제한이 있어(STOP_TIMEOUT, FORCE_WAIT), 종료가 무시되어도 위 확인·포기 단계로
+    넘어간다. POSIX는 launcher가 먼저 끝나도 같은 그룹에 남은 미끼를 확인·정리한다 (PR #47 리뷰)."""
     with LOCK:
         if _stopping or port in AVAILABLE or port not in config.DECOY_PORTS:
             return False                     # 종료 중이거나, 이미 풀에 있거나, 미끼 포트가 아님
@@ -197,14 +217,14 @@ def release(port, reason="manual"):
             _DYING.add(old)
     error = None
     try:
-        _kill(old)                           # destroy: 공격자 상태가 남은 프로세스 제거
-    except Exception as e:                   # 정리 중 예외 → 아래에서 종료를 직접 확인한다
+        _kill(old)                           # destroy: 공격자 상태가 남은 프로세스 제거 (시간 제한 있음)
+    except Exception as e:                   # 정리 중 예외나 종료 확인 실패 → 아래에서 종료를 직접 확인한다
         error = e
     gone = _wait_gone(old, port)
     if not gone and old is not None:         # 마지막 수단을 한 번 더 하고 다시 확인
         _note("decoy_force_kill", pid=old.pid, decoy=port, retry=True)
         try:
-            _force(old, group=True)
+            _force(old)
         except Exception as e:
             error = error or e
         gone = _wait_gone(old, port)

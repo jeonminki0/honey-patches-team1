@@ -104,6 +104,31 @@ python3 tests/decoy_pool/check_idle_death.py     # 방법 B
 
 회귀 (2차 수정 후, 같은 환경): `run_demo` 15/15, `run_extra` 16/17 (남은 FAIL `C5-session-spoofing`), `check_idle_death` 5/5, `check_orphan` PASS, `check_release` 6/6, `check_timeout` 6/6, `check_files` 5/5, `decoy_death_parity` 3건 중 0건 어김. 실행 후 8080·8081·9000·9101·9102 점유 없음.
 
+**리뷰 반영 3차 (PR #47, 김영석 리뷰):** 2차 수정에 남은 두 가지를 고쳤다.
+
+1. **강제 종료가 실패하면 `release()`가 멈췄다.** `_finish()` 마지막 줄의 `proc.wait()`에 시간 제한이 없었다. 그래서 파이프 닫기·`terminate`·`killpg`가 모두 효과 없는 launcher에서는 `release()`가 거기서 멈춰, 2차에서 넣은 재확인(b)·포기(c) 단계로 가지 못했다.
+2. **POSIX에서 launcher가 먼저 끝나면 `stop_all()`이 미끼를 남겼다.** `stop_all()`은 launcher의 `wait()`가 돌아오면 끝났다고 봤다. launcher만 먼저 죽고 미끼(`server/app.py`)가 같은 프로세스 그룹에 살아 있으면, 미끼와 포트가 그대로 남았다.
+
+- 고친 내용 (`proxy/pool.py`):
+  - `_finish()`의 기다림을 모두 시간 제한으로 바꿨다(`STOP_TIMEOUT` 5초, 강제 종료 뒤 `FORCE_WAIT` 2초). 시간 안에 launcher와 그 그룹의 종료를 확인하면 True를, 못 하면 False(방어자 로그 `decoy_stop_unconfirmed`)를 돌려준다. `release()`는 False도 "종료 확인 실패"로 보고 2차의 (b) 강제 종료 재시도 → (c) 포기(포트 제외, `_DYING` 유지, `release ok=false skipped=old_not_stopped`)로 이어간다.
+  - `_group_alive()`를 추가했다. launcher의 프로세스 그룹(`start_new_session`으로 만든 세션, pgid = launcher pid)에 남은 프로세스가 있는지 `killpg(pgid, 0)`로 본다. `_finish()`는 launcher가 끝났어도 그룹이 남아 있으면 `_force()`(그룹 `killpg SIGKILL`)를 하고 다시 확인한다(로그 `decoy_group_left`). `_gone()`과 `_force()`도 같은 함수를 쓴다.
+  - `stop_all()`은 그룹까지 종료가 확인된 launcher만 `_DYING`에서 뺀다.
+- 그대로인 것: 정상 경로에서는 launcher가 미끼를 정리하고 끝나므로 그룹이 이미 비어 있고, 추가 대기가 없다. `release()`는 백그라운드에서만 돈다. C7, `_stopping`·`_DYING`, destroy → clone → start 순서, Windows `taskkill /PID … /T /F`도 그대로다.
+- **Windows 한계 (그대로 둠):** Windows에는 POSIX 프로세스 그룹 확인(`killpg(pgid, 0)`)에 해당하는 수단을 쓰지 않았다(`_group_alive()`는 항상 False). launcher가 먼저 끝나면 미끼는 부모 없는 프로세스가 되어 `taskkill /T`의 트리에서도 빠진다. 그래서 `stop_all()`은 이 미끼를 정리하지 못한다. `release()`에서는 포트 점유 확인에 걸려 새 미끼를 띄우지 않고 (c)로 포트를 뺀다. 이 경우는 Windows에서 돌려 보지 않았다.
+- **POSIX 참고:** `killpg`는 launcher pid를 pgid로 쓴다. 그룹이 완전히 비고 그 번호가 다른 세션 리더에 다시 쓰이면 다른 프로세스를 가리킬 수 있다. 확인과 종료가 몇 초 안에 끝나 실제로는 드물고, 기존 마지막 수단(`killpg SIGKILL`)에도 있던 성질이다.
+
+임시 재현 시험(커밋하지 않음, Ubuntu WSL2, Python 3.12.3):
+
+| 시험 | 수정 전 (`1b602fd`) | 수정 후 |
+|---|---|---|
+| D. 종료를 무시하는 기존 launcher (파이프 닫기·`terminate`·`killpg` 무효) 에 `release(9101)` | FAIL: 30초가 지나도 `release()`가 안 돌아옴(`_finish()`의 `proc.wait()`에서 멈춤). 시험이 그룹을 SIGKILL해서 풀어 줌 | PASS: 15.1초에 False 반환. `_spawn` 0회, 9101은 풀에서 빠짐, 기존은 `_DYING`에 남음, `release ok=false skipped=old_not_stopped`. 이어서 `stop_all()`이 정리 |
+| E. launcher만 SIGKILL, 미끼는 살려 둔 채 `stop_all()` | FAIL: `stop_all()`이 0.01초 만에 끝남. 그룹 남음, 9101 점유 | PASS: `stop_all()` 0.05초, 그룹 비고 9101 점유 없음 |
+| 2차의 A·B·C | — | 9/9 PASS (A 0.16초, B 2.13초, C 6.03초) |
+
+합계: D·E 수정 전 0/3 → 수정 후 4/4. D의 15초는 확인 단계별 상한의 합이다(5 + 2 + 2 + 2 + 2 + 2초). 백그라운드 `release()` 스레드에만 걸리는 시간이다.
+
+회귀 (3차 수정 후, 같은 환경): `run_demo` 15/15, `run_extra` 16/17 (남은 FAIL `C5-session-spoofing`), `check_idle_death` 5/5, `check_orphan` PASS, `check_release` 6/6, `check_files` 5/5, `decoy_death_parity` 3건 중 0건 어김. `check_timeout`은 첫 실행에서 5/6이었다. 시험 프로세스의 `time.sleep(18)`이 64초 걸려(18.0s → 82.2s) 세션 타임아웃 30초를 넘겼다. 요청 처리 경로가 아닌 시험 쪽 대기 구간이고, 다시 돌린 두 번은 모두 6/6이었다(18.0s → 36.0s). 실행 후 8080·8081·9000·9101·9102 점유 없음, 미끼·프록시 프로세스 0.
+
 ## 관찰
 1. **`acquire()`가 launcher의 `poll()`로 죽은 미끼를 건너뛴다.**
    - 미끼(`server/app.py`)가 죽으면 launcher가 곧바로 끝난다(`decoy_launcher.py`의 `watch_child`). 그래서 끝난 launcher가 곧 죽은 미끼다.
