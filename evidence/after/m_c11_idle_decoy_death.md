@@ -90,7 +90,7 @@ python3 tests/decoy_pool/check_idle_death.py     # 방법 B
   - 정상 정리 경로에서는 확인이 바로 통과해 추가 대기가 없다.
   - C7 파이프 EOF 정리, `_stopping`·`_DYING` 처리, destroy → clone → start 순서도 그대로다. 종료 확인과 `_spawn()`, `PROCS` 등록은 여전히 같은 LOCK 안에서 한다.
 
-임시 재현 시험(커밋하지 않음, Linux WSL2, Python 3.10): 공격자에게 배정된 9101을 `release()`한다. `_spawn()`을 감싸, 호출 순간의 기존 launcher `poll()`과 9101 점유를 기록한다.
+임시 재현 시험(커밋하지 않음, Ubuntu WSL2, Python 3.12.3): 공격자에게 배정된 9101을 `release()`한다. `_spawn()`을 감싸, 호출 순간의 기존 launcher `poll()`과 9101 점유를 기록한다.
 
 | 변형 | 수정 전 (`4358c5a`) | 수정 후 |
 |---|---|---|
