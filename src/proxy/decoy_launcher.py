@@ -8,7 +8,7 @@ pool.py가 이 launcher를 stdin=PIPE로 띄우고 파이프의 쓰기 쪽을 �
 부모 생존을 os.kill(pid, 0)로 확인하지 않는다 (Windows에서는 Ctrl+C 이벤트가 된다).
 
 실행: pool.py가 띄운다. 인자는 그대로 server/app.py에 넘긴다.
-  python proxy/decoy_launcher.py --mode honeypatched --role decoy --port 9101   (stdin을 닫으면 정리)"""
+  python3 src/proxy/decoy_launcher.py --mode honeypatched --role decoy --port 9101   (stdin을 닫으면 정리)"""
 import os, signal, subprocess, sys, threading
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 STOP_TIMEOUT = 3.0          # 미끼가 terminate() 후 이 시간 안에 안 끝나면 kill()
