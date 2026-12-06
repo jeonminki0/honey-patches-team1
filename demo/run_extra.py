@@ -1,7 +1,7 @@
 """13주차 추가 사례(반례 탐색) 실행기.  고정 사례(fixed_cases.json)와 run_demo.py는 건드리지 않는다.
 
 실행 (저장소 루트에서):
-  python3 demo/run_extra.py                               # demo/extra_cases/*.json 전체
+  python3 demo/run_extra.py                               # cases/extra/*.json 전체
   python3 demo/run_extra.py --file proxy.json             # 파일 하나
   python3 demo/run_extra.py --case C1-negative-length     # 사례 하나 (--file과 함께 써도 됨)
 
@@ -12,14 +12,15 @@
   - 결과: results/extra_results.md (사례×모드별 기대/실제/PASS·FAIL, FAIL은 반례 후보 목록).
   - 실행 전 포트가 비어 있는지 확인하고, 끝나면 띄운 프로세스를 일반 종료(terminate)로 정리한다.
   - FAIL이 있어도 종료 코드는 0이다 (탐색용). 실행 자체가 실패하면 1.
-사례 형식은 demo/extra_cases/README.md 참고."""
+사례 형식은 cases/extra/README.md 참고."""
 import argparse, glob, http.client, json, os, socket, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import leaks, wait_up          # run_demo.py는 import만 한다
 
-CASE_DIR = os.path.join(ROOT, "demo", "extra_cases")
+CASE_DIR = os.path.join(ROOT, "cases", "extra")
 DLOG = os.path.join(ROOT, "logs", "defender.jsonl")
 ALOG = os.path.join(ROOT, "logs", "attacker.jsonl")
 OUT = os.path.join(ROOT, "results", "extra_results.md")
@@ -75,8 +76,8 @@ def run_steps(case, mode):
     wait_ports_free()
     py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    procs = [py("server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
-             py("proxy/proxy.py")]
+    procs = [py("src/server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
+             py("src/proxy/proxy.py")]
     actual = []
     try:
         for p in PORTS:
@@ -156,7 +157,7 @@ def fmt(v):
 
 def main():
     ap = argparse.ArgumentParser(description="13주차 추가 사례 실행기")
-    ap.add_argument("--file", help="demo/extra_cases/ 안의 파일 이름 (예: proxy.json)")
+    ap.add_argument("--file", help="cases/extra/ 안의 파일 이름 (예: proxy.json)")
     ap.add_argument("--case", help="사례 id (예: C1-negative-length)")
     a = ap.parse_args()
     cases = load_cases(a.file, a.case)

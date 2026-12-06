@@ -1,8 +1,4 @@
 __pycache__/
 *.pyc
-logs/
-results/raw_results.json
 .venv/
 *:Zone.Identifier
-results/compare.md
-results/extra_results.md

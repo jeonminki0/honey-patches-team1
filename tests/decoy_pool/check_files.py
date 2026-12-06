@@ -8,6 +8,7 @@
 import http.client, os, subprocess, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.client import send
 from demo.run_demo import wait_up
@@ -35,20 +36,20 @@ def get(path, sid):
 def real_values():
     """진짜 비밀 = 시드 사용자 값 + data/ 파일의 모든 값."""
     out = set(config.real_secrets())
-    with open(os.path.join(ROOT, "data", "config.txt"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "src", "data", "config.txt"), encoding="utf-8") as f:
         out |= {l.split("=", 1)[1].strip() for l in f if "=" in l}
-    with open(os.path.join(ROOT, "data", "users.csv"), encoding="utf-8") as f:
+    with open(os.path.join(ROOT, "src", "data", "users.csv"), encoding="utf-8") as f:
         out |= {v.strip() for l in list(f)[1:] for v in l.split(",")}
     return [v.encode() for v in out if v]
 
 def main():
     secrets = real_values()
-    procs = [py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
-             py("proxy/proxy.py")]
+    procs = [py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
+             py("src/proxy/proxy.py")]
     try:
         for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
             wait_up(p)
-        with open(os.path.join(ROOT, "data", "users.csv"), "rb") as f:
+        with open(os.path.join(ROOT, "src", "data", "users.csv"), "rb") as f:
             real_csv = f.read()
         st, b = get("/files/users.csv", "user-normal")
         print("정상 사용자 users.csv:", st, b.splitlines()[1])
@@ -56,7 +57,7 @@ def main():
 
         send("attacker-1", "hi", 64)        # fork → 미끼 고정
         for name in ["users.csv", "config.txt"]:
-            with open(os.path.join(ROOT, "decoy_template", name), "rb") as f:
+            with open(os.path.join(ROOT, "src", "decoy_template", name), "rb") as f:
                 fake = f.read()
             st, b = get("/files/" + name, "attacker-1")
             n = sum(s in b for s in secrets)

@@ -9,8 +9,9 @@
 주의: 미끼 포트(config.DECOY_PORTS)가 비어 있어야 함. 실행 중인 run_demo.py와 동시에 돌리지 말 것."""
 import json, os, sys, urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "proxy"))
+sys.path.insert(0, os.path.join(ROOT, "src", "proxy"))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 import proxy, pool                         # proxy.dlog → logs/defender.jsonl
 from honeypatch import config
 

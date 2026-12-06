@@ -12,8 +12,8 @@ from honeypatch import config
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pool                            # proxy/pool.py: 미끼 풀 acquire/release
 
-LOG_PATH = os.path.join(os.path.dirname(__file__), "..", "logs", "defender.jsonl")
-ATTACK_LOG_PATH = os.path.join(os.path.dirname(__file__), "..", "logs", "attacker.jsonl")
+LOG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "logs", "defender.jsonl")
+ATTACK_LOG_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "logs", "attacker.jsonl")
 LOCK = threading.Lock()
 PINNED = {}                            # session_id -> decoy port
 TARGET_MODE = None                     # 타깃 모드(unpatched/patched/honeypatched). 첫 요청 때 읽는다

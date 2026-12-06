@@ -24,4 +24,4 @@
 
 - [ ] `python3 demo/run_demo.py`: **__/15 통과** (15/15여야 함)
 - [ ] `python3 demo/run_extra.py`: **__/__ 통과**, FAIL 목록:
-- [ ] 고정 사례(`demo/fixed_cases.json`)와 판정 코드, 추가 사례의 기대 결과를 바꾸지 않았음
+- [ ] 고정 사례(`cases/fixed/fixed_cases.json`)와 판정 코드, 추가 사례의 기대 결과를 바꾸지 않았음

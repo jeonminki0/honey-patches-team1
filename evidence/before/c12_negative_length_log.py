@@ -15,6 +15,7 @@ import json, os, subprocess, sys, time, urllib.request, urllib.error
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config  # noqa: E402
 from demo.run_demo import wait_up  # noqa: E402
 
@@ -45,8 +46,8 @@ total = 0
 for mode in ["unpatched", "patched", "honeypatched"]:
     py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ps = [py("server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
-          py("proxy/proxy.py")]
+    ps = [py("src/server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
+          py("src/proxy/proxy.py")]
     try:
         for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
             wait_up(p)

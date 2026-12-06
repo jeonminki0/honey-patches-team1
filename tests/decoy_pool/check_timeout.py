@@ -10,6 +10,7 @@
 import json, os, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.client import send
 from demo.run_demo import wait_up
@@ -37,8 +38,8 @@ def main():
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     if os.path.exists(LOG):
         os.remove(LOG)
-    procs = [py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
-             py("proxy/proxy.py")]
+    procs = [py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
+             py("src/proxy/proxy.py")]
     try:
         for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
             wait_up(p)

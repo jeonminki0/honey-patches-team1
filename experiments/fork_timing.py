@@ -11,13 +11,14 @@ C8 수정은 fork 를 공개 포트 대신 제어 포트로 받게 한다. 그 �
 켬과 끔을 번갈아 돌리는 것은 이 스크립트가 하지 않는다. 조건마다 따로 실행한다.
 
 실행 (저장소 루트에서):
-    python3 evidence/after/fork_timing.py                 # 15번, 공격 30건
-    python3 evidence/after/fork_timing.py --rounds 5      # 횟수 바꾸기
-    HP_REDACTION=0 python3 evidence/after/fork_timing.py  # redaction 끔
+    python3 experiments/fork_timing.py                 # 15번, 공격 30건
+    python3 experiments/fork_timing.py --rounds 5      # 횟수 바꾸기
+    HP_REDACTION=0 python3 experiments/fork_timing.py  # redaction 끔
 이 스크립트가 띄운 프로세스만 Popen 핸들로 끈다."""
 import argparse, json, os, socket, statistics, subprocess, sys, time
-ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import wait_up
 
@@ -52,8 +53,8 @@ def main():
     for r in range(rounds):
         py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ps = [py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
-              py("proxy/proxy.py")]
+        ps = [py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
+              py("src/proxy/proxy.py")]
         try:
             for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
                 wait_up(p)

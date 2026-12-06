@@ -1,0 +1,15 @@
+{"t": 1796529318.0461, "event": "control_up", "port": 8081}
+{"t": 1796529318.1987, "event": "blocked", "session": "anonymous", "method": "GET", "path": "/__health"}
+{"t": 1796529318.2445, "event": "fork_ok", "session": "attacker-1", "decoy": 9101}
+{"t": 1796529318.2455, "event": "route", "session": "attacker-1", "to": "target", "status": 200}
+{"t": 1796529318.2464, "event": "route", "session": "attacker-1", "to": "decoy", "status": 200, "replay": true}
+{"t": 1796529336.2518, "event": "route", "session": "attacker-1", "to": "decoy", "status": 200}
+{"t": 1796529354.2585, "event": "route", "session": "attacker-1", "to": "decoy", "status": 200}
+{"t": 1796529385.0647, "event": "session_timeout", "session": "attacker-1", "decoy": 9101, "idle": 30}
+{"t": 1796529385.2028, "event": "release", "decoy": 9101, "reason": "timeout", "ok": true, "old_pid": 1466, "new_pid": 1673}
+{"t": 1796529386.7794, "event": "route", "session": "attacker-1", "to": "target", "status": 200}
+{"t": 1796529386.7906, "event": "fork_ok", "session": "attacker-1", "decoy": 9102}
+{"t": 1796529386.7915, "event": "route", "session": "attacker-1", "to": "target", "status": 200}
+{"t": 1796529386.7924, "event": "route", "session": "attacker-1", "to": "decoy", "status": 200, "replay": true}
+{"t": 1796529393.2641, "event": "control_up", "port": 8081}
+{"t": 1796529393.3223, "event": "blocked", "session": "anonymous", "method": "GET", "path": "/__health"}

@@ -7,7 +7,7 @@ import sys
 import urllib.error
 import urllib.request
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 from honeypatch import config  # noqa: E402
 
 PROXY = f"http://{config.HOST}:{config.PROXY_PORT}"

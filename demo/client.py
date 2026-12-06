@@ -1,6 +1,6 @@
 """수동 요청용 CLI.  예) python demo/client.py --session attacker-1 --payload hi --length 64"""
 import argparse, json, os, sys, urllib.request, urllib.error
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 from honeypatch import config
 
 def send(session, payload, length, port=None):
