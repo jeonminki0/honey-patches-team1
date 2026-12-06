@@ -29,7 +29,8 @@ cd honey-patches-team1
 **한 줄 실행**: 3모드(미패치·패치·허니패치) × 검증 사례 3종을 같은 입력으로 실행하고 비교표와 판정을 출력한다.
 
 ```bash
-python3 demo/run_demo.py
+python3 demo/run_demo.py                    # 기본(redaction 켬)
+HP_REDACTION=0 python3 demo/run_demo.py     # redaction 끔 대조군 (13/15: 실제 비밀 0건·6번째 바이트 판정이 실패하는 것이 정상)
 ```
 
 - 마지막 줄에 `15/15 통과`가 나오면 정상
@@ -70,6 +71,7 @@ python3 tests/decoy_pool/check_release.py   # release → 재생성 → 다시 a
 python3 tests/decoy_pool/check_files.py     # 허니파일 제공, 경로 조작 차단
 python3 tests/decoy_pool/check_timeout.py   # DECOY_TIMEOUT 후 자동 release (약 1분 소요)
 python3 tests/decoy_pool/check_orphan.py    # 프록시 강제 종료 후 미끼 잔류 확인 (C7)
+python3 tests/decoy_pool/check_idle_death.py  # 요청이 없을 때 죽은 미끼를 풀이 감지 (C11)
 ```
 
 ## 검증 사례
@@ -137,8 +139,8 @@ evidence/before/, evidence/after/  반례별 수정 전·후 증거 (같은 입�
 experiments/fork_timing.py  14주차 실험: redaction 켬/끔(HP_REDACTION=0)·제어 포트별 공격·정상 응답 시간 (기본 15번, 각 30건)
 report/                최종 보고서 (final_report.pdf)
 tests/decoy_pool/      미끼 풀 단위 확인 스크립트 (release, 타임아웃, 허니파일, 미끼 잔류 check_orphan.py)
-logs/defender.jsonl    방어자 내부 로그: fork·route·release·timeout (실행 시 생성, 최종 실행 결과를 커밋)
-logs/attacker.jsonl    공격자 행위 로그: 미끼로 간 요청·위반 입력·형식 오류 요청 (실행 시 생성, 최종 실행 결과를 커밋)
+logs/defender.jsonl    방어자 내부 로그: fork·route·release·timeout (실행 시 생성, git 제외)
+logs/attacker.jsonl    공격자 행위 로그: 미끼로 간 요청·위반 입력·형식 오류 요청 (실행 시 생성, git 제외)
 results/               compare.md(비교표·판정), raw_results.json, extra_results.md (실행 시 생성, 최종 실행 결과를 커밋)
 ```
 

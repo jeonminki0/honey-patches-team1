@@ -1,8 +1,8 @@
 """반례 c, d 의 수정 후 재현. 서버는 미리 띄워 두고 요청만 보낸다.
 
-  python server/app.py --mode honeypatched --role target --port 9000
-  python proxy/proxy.py
-  python evidence/after/collect_internal_paths.py
+  python3 src/server/app.py --mode honeypatched --role target --port 9000
+  python3 src/proxy/proxy.py
+  python3 evidence/after/collect_internal_paths.py
 
 미끼(9101, 9102)는 프록시가 띄운다. 이 스크립트는 서버를 건드리지 않는다.
 """

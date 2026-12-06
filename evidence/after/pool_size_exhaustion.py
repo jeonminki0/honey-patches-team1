@@ -3,8 +3,8 @@
 풀 크기 N마다 서로 다른 세션의 공격자 N+1명이 차례로 진짜 공격(hi/64)을 보내,
 몇 번째 공격자부터 fork가 실패해 원래 패치 동작(400)을 받는지 본다. 고갈 전후로 정상 사용자도 확인한다.
 
-honeypatch/config.py(이현우 담당)는 고치지 않는다. 실행할 때마다 저장소의 실행 파일
-(honeypatch/, server/, proxy/, data/, decoy_template/)을 임시 폴더에 복사하고, 그 복사본의
+src/honeypatch/config.py(이현우 담당)는 고치지 않는다. 실행할 때마다 저장소의 실행 파일
+(src/ 아래 honeypatch/, server/, proxy/, data/, decoy_template/)을 임시 폴더에 복사하고, 그 복사본의
 config.py에서 DECOY_PORTS 한 줄만 바꿔 타깃과 프록시를 띄운다. 끝나면 임시 폴더를 지운다.
 
 실행 (저장소 루트에서):
