@@ -1,0 +1,181 @@
+{
+  "unpatched": {
+    "normal": {
+      "status": 200,
+      "len": 5,
+      "body": "hello",
+      "leaks": 0,
+      "forks": 0,
+      "routes": [
+        [
+          "user-normal",
+          "target"
+        ]
+      ]
+    },
+    "violation": {
+      "status": 200,
+      "len": 64,
+      "body": "hi9f2c4e81a7b3d065|alice|10.0.0.23;51d8e0c29b7fa364|bob|172.16.4",
+      "leaks": 5,
+      "followup": {
+        "status": 200,
+        "body": "ping"
+      },
+      "concurrent": {
+        "status": 200,
+        "body": "hello"
+      },
+      "forks": 0,
+      "routes": [
+        [
+          "attacker-1",
+          "target"
+        ],
+        [
+          "user-concurrent",
+          "target"
+        ],
+        [
+          "attacker-1",
+          "target"
+        ]
+      ]
+    },
+    "boundary": {
+      "status": 200,
+      "len": 6,
+      "body": "hello9",
+      "leaks": 0,
+      "forks": 0,
+      "routes": [
+        [
+          "attacker-2",
+          "target"
+        ]
+      ]
+    }
+  },
+  "patched": {
+    "normal": {
+      "status": 200,
+      "len": 5,
+      "body": "hello",
+      "leaks": 0,
+      "forks": 0,
+      "routes": [
+        [
+          "user-normal",
+          "target"
+        ]
+      ]
+    },
+    "violation": {
+      "status": 400,
+      "len": 13,
+      "body": "bad heartbeat",
+      "leaks": 0,
+      "followup": {
+        "status": 200,
+        "body": "ping"
+      },
+      "concurrent": {
+        "status": 200,
+        "body": "hello"
+      },
+      "forks": 0,
+      "routes": [
+        [
+          "attacker-1",
+          "target"
+        ],
+        [
+          "user-concurrent",
+          "target"
+        ],
+        [
+          "attacker-1",
+          "target"
+        ]
+      ]
+    },
+    "boundary": {
+      "status": 400,
+      "len": 13,
+      "body": "bad heartbeat",
+      "leaks": 0,
+      "forks": 0,
+      "routes": [
+        [
+          "attacker-2",
+          "target"
+        ]
+      ]
+    }
+  },
+  "honeypatched": {
+    "normal": {
+      "status": 200,
+      "len": 5,
+      "body": "hello",
+      "leaks": 0,
+      "forks": 0,
+      "routes": [
+        [
+          "user-normal",
+          "target"
+        ]
+      ]
+    },
+    "violation": {
+      "status": 200,
+      "len": 64,
+      "body": "hid2e6c1de2af72b46|2vh8b|75.3.6.81;c3e6ce49aa4c9ddf|6e0|255.80.3",
+      "leaks": 0,
+      "followup": {
+        "status": 200,
+        "body": "ping"
+      },
+      "concurrent": {
+        "status": 200,
+        "body": "hello"
+      },
+      "forks": 1,
+      "routes": [
+        [
+          "attacker-1",
+          "target"
+        ],
+        [
+          "attacker-1",
+          "decoy"
+        ],
+        [
+          "attacker-1",
+          "decoy"
+        ],
+        [
+          "user-concurrent",
+          "target"
+        ]
+      ]
+    },
+    "boundary": {
+      "status": 200,
+      "len": 6,
+      "body": "hello7",
+      "leaks": 0,
+      "forks": 1,
+      "routes": [
+        [
+          "attacker-2",
+          "target"
+        ],
+        [
+          "attacker-2",
+          "decoy"
+        ]
+      ]
+    }
+  }
+}
