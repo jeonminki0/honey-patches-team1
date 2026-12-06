@@ -5,6 +5,7 @@
 import http.client, json, os, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import wait_up
 
@@ -25,8 +26,8 @@ class Run:
         self.mode, self.steps = mode, []
         py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.procs = [py("server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
-                      py("proxy/proxy.py")]
+        self.procs = [py("src/server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT)),
+                      py("src/proxy/proxy.py")]
         for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
             wait_up(p)
         # wait_up 의 /__health 요청이 남긴 로그는 사례 기록에서 제외

@@ -15,6 +15,7 @@ config.CONTROL_PORT 가 없으면(PR #31 이 아직 안 들어간 상태) 제어
 import json, os, socket, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import wait_up, leaks
 
@@ -123,8 +124,8 @@ def listen_addrs(port):
 def start():
     py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ps = [py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
-          py("proxy/proxy.py")]
+    ps = [py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
+          py("src/proxy/proxy.py")]
     for p in [config.TARGET_PORT, *config.DECOY_PORTS, PUB]:
         wait_up(p)
     return ps

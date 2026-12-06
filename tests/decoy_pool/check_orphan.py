@@ -10,6 +10,7 @@ POSIX에서는 SIGKILL이 같은 상황이므로, 같은 조건을 운영체제�
 import os, signal, socket, subprocess, sys, time
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import wait_up
 
@@ -70,8 +71,8 @@ def main():
         return 1
     py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    target = py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT))
-    proxy = py("proxy/proxy.py")
+    target = py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT))
+    proxy = py("src/proxy/proxy.py")
     result = 1
     try:
         for p in PORTS:

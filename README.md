@@ -12,7 +12,7 @@
 - OS: Linux (Ubuntu 24.04 / WSL2), Windows 11 (네이티브), macOS (Apple Silicon)에서 확인 (아래 "재현 기록" 참고)
 - 언어·버전: Python 3.8 이상 (3.12·3.13·3.15에서 확인)
 - 필요한 패키지: 없음 (표준 라이브러리만 사용)
-- 사용 포트: 8080(프록시), 8081(제어 포트, 127.0.0.1 전용), 9000(타깃), 9101·9102(미끼). 바꾸려면 `honeypatch/config.py` 수정
+- 사용 포트: 8080(프록시), 8081(제어 포트, 127.0.0.1 전용), 9000(타깃), 9101·9102(미끼). 바꾸려면 `src/honeypatch/config.py` 수정
 - 위협 모델 전제: 공격자는 프록시(8080)에만 접근한다고 가정한다. 타깃·미끼 포트는 127.0.0.1에 열려 있으며, 이 포트에 직접 접근하는 경우는 다루지 않는다 (반례 C10, `docs/counterexamples.md`)
 
 ## 설치
@@ -29,13 +29,14 @@ cd honey-patches-team1
 **한 줄 실행**: 3모드(미패치·패치·허니패치) × 검증 사례 3종을 같은 입력으로 실행하고 비교표와 판정을 출력한다.
 
 ```bash
-python3 demo/run_demo.py
+python3 demo/run_demo.py                    # 기본(redaction 켬)
+HP_REDACTION=0 python3 demo/run_demo.py     # redaction 끔 대조군 (13/15: 실제 비밀 0건·6번째 바이트 판정이 실패하는 것이 정상)
 ```
 
 - 마지막 줄에 `15/15 통과`가 나오면 정상
 - 결과 파일: `results/compare.md`(비교표·PASS/FAIL), `results/raw_results.json`, `logs/defender.jsonl`(방어자 내부 로그), `logs/attacker.jsonl`(공격자 행위 로그)
 
-**추가 사례 실행**: 13주차 반례 탐색 사례(`demo/extra_cases/*.json`)를 사례×모드마다 새로 기동해 실행하고 기대 결과와 대조한다.
+**추가 사례 실행**: 13주차 반례 탐색 사례(`cases/extra/*.json`)를 사례×모드마다 새로 기동해 실행하고 기대 결과와 대조한다.
 
 ```bash
 python3 demo/run_extra.py                    # 전체 → results/extra_results.md
@@ -48,9 +49,9 @@ python3 demo/run_extra.py --case C1-negative-length   # 사례 하나만
 
 ```bash
 # 터미널 1: 타깃 서버 (모드: unpatched | patched | honeypatched)
-python3 server/app.py --mode honeypatched --role target --port 9000
+python3 src/server/app.py --mode honeypatched --role target --port 9000
 # 터미널 2: 프록시 (미끼 9101·9102를 자동으로 띄움)
-python3 proxy/proxy.py
+python3 src/proxy/proxy.py
 # 터미널 3: 방어자 로그 보기 (PowerShell: Get-Content logs\defender.jsonl -Wait)
 tail -f logs/defender.jsonl
 # 터미널 4: 요청 보내기
@@ -70,11 +71,12 @@ python3 tests/decoy_pool/check_release.py   # release → 재생성 → 다시 a
 python3 tests/decoy_pool/check_files.py     # 허니파일 제공, 경로 조작 차단
 python3 tests/decoy_pool/check_timeout.py   # DECOY_TIMEOUT 후 자동 release (약 1분 소요)
 python3 tests/decoy_pool/check_orphan.py    # 프록시 강제 종료 후 미끼 잔류 확인 (C7)
+python3 tests/decoy_pool/check_idle_death.py  # 요청이 없을 때 죽은 미끼를 풀이 감지 (C11)
 ```
 
 ## 검증 사례
 
-11주차에 고정한 사례이며 수정하지 않는다 (`demo/fixed_cases.json`). 요청은 모두 `POST /heartbeat`.
+11주차에 고정한 사례이며 수정하지 않는다 (`cases/fixed/fixed_cases.json`). 요청은 모두 `POST /heartbeat`.
 
 | 구분 | 입력 | 기대 결과 |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ python3 tests/decoy_pool/check_orphan.py    # 프록시 강제 종료 후 미끼
 | TCP repair로 연결 이전 | 상태 복원 후 요청 재전송(replay). 공격 요청이 타깃과 미끼에서 두 번 처리됨 |
 | LXC 컨테이너 풀 + overlayfs 재생성 | 로컬 프로세스 2개 풀. release할 때 프로세스를 종료하고 같은 포트로 다시 띄움(빈 상태로 시작) |
 | 미끼 컨테이너 수명 정책 | 고정 세션이 `DECOY_TIMEOUT`(30초) 동안 요청이 없으면 자동 release |
-| 미끼 파일시스템에 허니파일 배치 | `GET /files/<이름>`으로 `decoy_template/` 파일 제공 (형식은 같고 값만 가짜) |
+| 미끼 파일시스템에 허니파일 배치 | `GET /files/<이름>`으로 `src/decoy_template/` 파일 제공 (형식은 같고 값만 가짜) |
 | 미끼 안에서 공격자 행위 감시·수집 | 프록시가 미끼로 간 요청, 위반 입력, 형식 오류 요청만 `logs/attacker.jsonl`에 기록 (모드, 입력·응답 길이(바이트), 상태, 진짜 비밀 노출 개수). 요청 본문과 비밀 값은 저장하지 않고, `/__` 내부 경로는 기록하지 않음 |
 | 미끼를 격리된 LXC 컨테이너에 둠 (외부에서 직접 닿지 않음) | 타깃·미끼·프록시 포트가 모두 127.0.0.1에 열린 로컬 프로세스. "공격자는 프록시(8080)에만 접근하고, 프록시 외 포트는 외부에 노출하지 않는다"는 전제를 둠 (반례 C10) |
 
@@ -118,26 +120,28 @@ python3 tests/decoy_pool/check_orphan.py    # 프록시 강제 종료 후 미끼
 ### 구조
 
 ```
-honeypatch/config.py   포트, 시드 사용자(진짜 비밀), DECOY_TIMEOUT
-honeypatch/hp.py       hp_init / hp_fork / hp_skip   (논문 §3, Listing 2·3)
-honeypatch/redact.py   같은 길이·형식의 가짜 값으로 비밀 치환 (논문 §4.1)
-server/app.py          취약 서버 /heartbeat, GET /files/<이름>, --mode unpatched|patched|honeypatched, --role target|decoy
-proxy/proxy.py         리버스 프록시 + 세션 고정 + 세션 타임아웃 감시 + 공격자 행위 로그 (논문 §3)
-proxy/pool.py          미끼 풀: 미끼 프로세스 기동·acquire·release(destroy → clone → start)
-data/                  타깃이 주는 진짜 파일 (config.txt, users.csv)
-decoy_template/        미끼가 주는 같은 형식의 가짜 파일 (허니파일, 실제 비밀 없음)
-demo/fixed_cases.json  11주차 고정 검증 사례 3종 (수정 금지)
+src/honeypatch/config.py   포트, 시드 사용자(진짜 비밀), DECOY_TIMEOUT
+src/honeypatch/hp.py       hp_init / hp_fork / hp_skip   (논문 §3, Listing 2·3)
+src/honeypatch/redact.py   같은 길이·형식의 가짜 값으로 비밀 치환 (논문 §4.1)
+src/server/app.py          취약 서버 /heartbeat, GET /files/<이름>, --mode unpatched|patched|honeypatched, --role target|decoy
+src/proxy/proxy.py         리버스 프록시 + 세션 고정 + 세션 타임아웃 감시 + 공격자 행위 로그 (논문 §3)
+src/proxy/pool.py          미끼 풀: 미끼 프로세스 기동·acquire·release(destroy → clone → start)
+src/data/                  타깃이 주는 진짜 파일 (config.txt, users.csv)
+src/decoy_template/        미끼가 주는 같은 형식의 가짜 파일 (허니파일, 실제 비밀 없음)
+cases/fixed/fixed_cases.json  11주차 고정 검증 사례 3종 (수정 금지)
 demo/run_demo.py       3모드 × 3사례 실행, 비교표·판정 (시작 전 포트 확인)
 demo/run_extra.py      13주차 추가 사례 실행기: 사례×모드마다 새로 기동, 기대/실제 대조 → results/extra_results.md
-demo/extra_cases/      담당별 추가 사례(*.json)와 형식 설명(README.md)
+cases/extra/      담당별 추가 사례(*.json)와 형식 설명(README.md)
 demo/client.py         수동 요청 CLI
-proxy/decoy_launcher.py  미끼를 감싸 띄우고 부모(프록시) 종료 시 미끼 정리 (C7)
+src/proxy/decoy_launcher.py  미끼를 감싸 띄우고 부모(프록시) 종료 시 미끼 정리 (C7)
 docs/counterexamples.md  반례 목록 C1~ (입력, 실행 전 기대, 실제, 분류, 근거, 처리)
 evidence/before/, evidence/after/  반례별 수정 전·후 증거 (같은 입력)
+experiments/fork_timing.py  14주차 실험: redaction 켬/끔(HP_REDACTION=0)·제어 포트별 공격·정상 응답 시간 (기본 15번, 각 30건)
+report/                최종 보고서 (final_report.pdf)
 tests/decoy_pool/      미끼 풀 단위 확인 스크립트 (release, 타임아웃, 허니파일, 미끼 잔류 check_orphan.py)
 logs/defender.jsonl    방어자 내부 로그: fork·route·release·timeout (실행 시 생성, git 제외)
 logs/attacker.jsonl    공격자 행위 로그: 미끼로 간 요청·위반 입력·형식 오류 요청 (실행 시 생성, git 제외)
-results/               compare.md(비교표·판정), raw_results.json, extra_results.md (실행 시 생성, git 제외)
+results/               compare.md(비교표·판정), raw_results.json, extra_results.md (실행 시 생성, 최종 실행 결과를 커밋)
 ```
 
 ### 동작 흐름 (허니패치 모드, 위반 입력)
@@ -169,7 +173,7 @@ results/               compare.md(비교표·판정), raw_results.json, extra_re
 
 ### 알려진 문제
 
-- **(수정 완료) Windows에서 미끼 프로세스가 남음 (반례 C7, Issue #16)**: 프록시가 강제 종료되면(Windows `terminate()`, POSIX SIGKILL) 미끼가 정리되지 않고 9101·9102를 점유했다. 미끼를 `proxy/decoy_launcher.py`로 감싸 띄워 부모가 종료되면 미끼도 정리되도록 고쳤고, Linux(WSL2)와 Windows 11에서 `check_orphan.py` 통과·데모 후 잔류 0개를 확인했다.
+- **(수정 완료) Windows에서 미끼 프로세스가 남음 (반례 C7, Issue #16)**: 프록시가 강제 종료되면(Windows `terminate()`, POSIX SIGKILL) 미끼가 정리되지 않고 9101·9102를 점유했다. 미끼를 `src/proxy/decoy_launcher.py`로 감싸 띄워 부모가 종료되면 미끼도 정리되도록 고쳤고, Linux(WSL2)와 Windows 11에서 `check_orphan.py` 통과·데모 후 잔류 0개를 확인했다.
 - **프록시를 거치지 않으면 내부 경로를 호출할 수 있음 (반례 C10, 명세상 미지원)**: 미끼 포트(9101)에 직접 `POST /__hp/restore`를 보내면 200이 돌아오고 미끼 상태가 바뀐다. 모든 포트가 127.0.0.1에 열려 있고 프록시 외 포트는 외부에 노출하지 않는다는 전제로 다루지 않는다. 원논문은 미끼를 격리된 컨테이너에 두어 이 경로가 없다.
 - **타임아웃 직후 요청이 끊길 수 있음**: 타임아웃이 되면 세션 고정을 먼저 풀고 미끼를 재생성한다. 그 순간 그 미끼로 가던 요청이 있으면 연결이 끊길 수 있다. 이후 요청은 정상적으로 타깃으로 간다.
 - **(수정 완료) 이전 실행의 프록시가 남아 있으면 결과가 틀어짐 (Issue #17)**: 남은 프록시와 통신해 FAIL이 나오던 문제(실제로 12/15 발생). 이제 `run_demo.py`는 시작 전에 사용할 포트가 비어 있는지 확인하고, 이미 쓰이고 있으면 실행하지 않고 멈춘다. `logs/attacker.jsonl`도 실행마다 새로 만든다.

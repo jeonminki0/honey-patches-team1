@@ -1,13 +1,13 @@
 # 추가 사례 (13주차 반례 탐색)
 
-고정 검증 사례(`demo/fixed_cases.json`)와는 별개다. 고정 사례는 수정하지 않고, 새로 찾는 반례는 여기에 담당별 파일로 추가한다.
+고정 검증 사례(`cases/fixed/fixed_cases.json`)와는 별개다. 고정 사례는 수정하지 않고, 새로 찾는 반례는 여기에 담당별 파일로 추가한다.
 
 | 파일 | 담당 | 대상 |
 |---|---|---|
-| `server.json` | 전민기 | `server/app.py` |
-| `proxy.json` | 김영석 | `proxy/proxy.py` |
-| `redact.json` | 이현우 | redaction (`honeypatch/redact.py`) |
-| `pool.json` | 우지민 | `proxy/pool.py` |
+| `server.json` | 전민기 | `src/server/app.py` |
+| `proxy.json` | 김영석 | `src/proxy/proxy.py` |
+| `redact.json` | 이현우 | redaction (`src/honeypatch/redact.py`) |
+| `pool.json` | 우지민 | `src/proxy/pool.py` |
 | `demo.json` | 김태우 | `demo/` |
 
 실행: `python3 demo/run_extra.py [--file proxy.json] [--case C1-negative-length]` → `results/extra_results.md`

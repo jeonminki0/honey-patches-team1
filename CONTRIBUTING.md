@@ -19,10 +19,10 @@ python demo/run_demo.py        # Windows는 py, macOS/Linux는 python3 일 수 �
 
 | 담당 | 담당 파일 |
 |---|---|
-| 전민기 | `server/app.py`, `honeypatch/hp.py` |
-| 김영석 | `proxy/proxy.py` |
-| 우지민 | `proxy/pool.py`, `proxy/decoy_launcher.py`, `data/`, `decoy_template/`, `tests/decoy_pool/`, `.github/`, `CLAUDE.md`, `CONTRIBUTING.md` |
-| 이현우 | `honeypatch/redact.py`, `honeypatch/config.py` (다른 사람은 설정값 추가만 가능, 추가했으면 PR에 명시) |
+| 전민기 | `src/server/app.py`, `src/honeypatch/hp.py` |
+| 김영석 | `src/proxy/proxy.py` |
+| 우지민 | `src/proxy/pool.py`, `src/proxy/decoy_launcher.py`, `src/data/`, `src/decoy_template/`, `tests/decoy_pool/`, `.github/`, `CLAUDE.md`, `CONTRIBUTING.md` |
+| 이현우 | `src/honeypatch/redact.py`, `src/honeypatch/config.py` (다른 사람은 설정값 추가만 가능, 추가했으면 PR에 명시) |
 | 김태우 | `demo/`, `README.md`, `docs/counterexamples.md` (취합. 각 반례 행은 그 반례 담당자가 작성) |
 | 각 반례 담당자 | `evidence/` (자기 반례의 수정 전·후 증거) |
 
@@ -31,7 +31,7 @@ main에서 바로 작업하지 않습니다. **Issue 하나마다 브랜치를 �
 | 접두어 | 쓰는 경우 | 예시 |
 |---|---|---|
 | `fix/` | 반례·버그 수정 | `fix/negative-length` |
-| `case/` | 추가 사례(`demo/extra_cases/`) 작성 | `case/proxy-internal-path` |
+| `case/` | 추가 사례(`cases/extra/`) 작성 | `case/proxy-internal-path` |
 | `docs/` | 문서 | `docs/readme-week13` |
 
 ```bash
@@ -81,7 +81,7 @@ git push
 
 ## 5. 절대 하지 않을 것
 
-- `demo/fixed_cases.json` 의 고정 검증 사례 3종을 수정하지 않습니다. (11주차 고정 규칙, 14주차까지 그대로 제출)
+- `cases/fixed/fixed_cases.json` 의 고정 검증 사례 3종을 수정하지 않습니다. (11주차 고정 규칙, 14주차까지 그대로 제출)
 - 결과가 기대와 다르다고 판정 코드나 기대값을 결과에 맞춰 바꾸지 않습니다. **원인을 분석해서 기록**합니다. (조교님 피드백)
 - 외부 패키지를 추가하지 않습니다 (표준 라이브러리만 사용). 개인 PC 절대 경로를 쓰지 않습니다.
 
@@ -93,10 +93,10 @@ git push
 
 ## 7. 13주차 규칙 (반례 탐색·수정)
 
-반례 목록은 [docs/counterexamples.md](docs/counterexamples.md), 추가 사례 형식은 [demo/extra_cases/README.md](demo/extra_cases/README.md)에 있습니다.
+반례 목록은 [docs/counterexamples.md](docs/counterexamples.md), 추가 사례 형식은 [cases/extra/README.md](cases/extra/README.md)에 있습니다.
 
-1. **기대 결과는 실행 전에 씁니다.** `demo/extra_cases/<담당>.json`에 사례를 추가할 때 `expect`를 "올바른 동작"으로 먼저 적고 `written_before_run: true`로 표시한 뒤 실행합니다. 실행 결과를 보고 기대값을 고치지 않습니다.
-2. **고정 사례는 수정하지 않습니다.** `demo/fixed_cases.json`과 `demo/run_demo.py`의 판정은 그대로 두고, 새 사례는 `demo/extra_cases/`에만 추가합니다.
+1. **기대 결과는 실행 전에 씁니다.** `cases/extra/<담당>.json`에 사례를 추가할 때 `expect`를 "올바른 동작"으로 먼저 적고 `written_before_run: true`로 표시한 뒤 실행합니다. 실행 결과를 보고 기대값을 고치지 않습니다.
+2. **고정 사례는 수정하지 않습니다.** `cases/fixed/fixed_cases.json`과 `demo/run_demo.py`의 판정은 그대로 두고, 새 사례는 `cases/extra/`에만 추가합니다.
 3. **고치기 전에 `evidence/before/`부터 남깁니다.** 지금 코드로 `python3 demo/run_extra.py --case <id>`를 실행해 입력, 명령, 출력, 로그 발췌를 기록하고 커밋한 뒤 수정을 시작합니다.
 4. **고친 뒤 같은 입력으로 `evidence/after/`를 남깁니다.** 파일 이름과 형식을 수정 전과 맞추고, `docs/counterexamples.md`의 "처리"와 "수정 전·후" 칸을 갱신합니다.
 5. **PR에 AI가 작성한 부분과 직접 확인한 부분을 나눠 적습니다** ([PR 템플릿](.github/pull_request_template.md)). AI가 보고한 실행 결과를 그대로 옮기지 말고, 직접 실행한 명령과 결과를 따로 적습니다.

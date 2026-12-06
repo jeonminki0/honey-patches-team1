@@ -19,8 +19,9 @@
 import json, os, socket, subprocess, sys, threading, time, urllib.request
 from http.server import ThreadingHTTPServer
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "proxy"))
+sys.path.insert(0, os.path.join(ROOT, "src", "proxy"))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 import proxy, pool                         # proxy.dlog → logs/defender.jsonl
 from honeypatch import config
 
@@ -92,7 +93,7 @@ def main():
         sys.exit(f"[중단] 포트가 이미 사용 중: {used}")
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     n0 = log_len()
-    target = subprocess.Popen([sys.executable, "server/app.py", "--mode", "honeypatched", "--role", "target",
+    target = subprocess.Popen([sys.executable, "src/server/app.py", "--mode", "honeypatched", "--role", "target",
                                "--port", str(config.TARGET_PORT)], cwd=ROOT,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     servers = []

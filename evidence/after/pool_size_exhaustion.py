@@ -3,8 +3,8 @@
 풀 크기 N마다 서로 다른 세션의 공격자 N+1명이 차례로 진짜 공격(hi/64)을 보내,
 몇 번째 공격자부터 fork가 실패해 원래 패치 동작(400)을 받는지 본다. 고갈 전후로 정상 사용자도 확인한다.
 
-honeypatch/config.py(이현우 담당)는 고치지 않는다. 실행할 때마다 저장소의 실행 파일
-(honeypatch/, server/, proxy/, data/, decoy_template/)을 임시 폴더에 복사하고, 그 복사본의
+src/honeypatch/config.py(이현우 담당)는 고치지 않는다. 실행할 때마다 저장소의 실행 파일
+(src/ 아래 honeypatch/, server/, proxy/, data/, decoy_template/)을 임시 폴더에 복사하고, 그 복사본의
 config.py에서 DECOY_PORTS 한 줄만 바꿔 타깃과 프록시를 띄운다. 끝나면 임시 폴더를 지운다.
 
 실행 (저장소 루트에서):
@@ -19,12 +19,13 @@ config.py에서 DECOY_PORTS 한 줄만 바꿔 타깃과 프록시를 띄운다. 
 import argparse, json, os, re, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 
 HOST = config.HOST
 CTL = getattr(config, "CONTROL_PORT", None)
 SECRETS = [s.encode() for s in config.real_secrets()]
-COPY_DIRS = ["honeypatch", "server", "proxy", "data", "decoy_template"]
+COPY_DIRS = ["src"]
 FIRST_DECOY = 9101
 
 
@@ -68,7 +69,7 @@ def make_copy(ports):
     ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
     for d in COPY_DIRS:
         shutil.copytree(os.path.join(ROOT, d), os.path.join(tmp, d), ignore=ignore)
-    cfg = os.path.join(tmp, "honeypatch", "config.py")
+    cfg = os.path.join(tmp, "src", "honeypatch", "config.py")
     with open(cfg, encoding="utf-8") as f:
         text = f.read()
     new, n = re.subn(r"^DECOY_PORTS = \[.*?\]", f"DECOY_PORTS = {ports}", text, count=1, flags=re.M)
@@ -93,11 +94,11 @@ def run(n):
     row = {"n": n, "ports": ports, "attackers": [], "first_400": None, "decoys": {}, "pids": {},
            "normal_before": (None, b""), "normal_after": (None, b""), "normal_file": (None, False)}
     try:
-        procs.append(subprocess.Popen([sys.executable, "server/app.py", "--mode", "honeypatched", "--role", "target",
+        procs.append(subprocess.Popen([sys.executable, "src/server/app.py", "--mode", "honeypatched", "--role", "target",
                                        "--port", str(config.TARGET_PORT)], cwd=tmp,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         up(config.TARGET_PORT)
-        procs.append(subprocess.Popen([sys.executable, "proxy/proxy.py"], cwd=tmp,
+        procs.append(subprocess.Popen([sys.executable, "src/proxy/proxy.py"], cwd=tmp,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
         up(config.PROXY_PORT, "/nope")
         row["decoys"] = {p: up(p) for p in ports}

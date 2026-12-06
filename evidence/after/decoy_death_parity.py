@@ -18,7 +18,7 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 from honeypatch import config  # noqa: E402
 
 ATTACK = json.dumps({"payload": "hi", "length": 64}).encode()

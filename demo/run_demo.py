@@ -7,6 +7,7 @@
 import argparse, json, os, socket, subprocess, sys, threading, time, urllib.request
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.client import send
 
@@ -56,12 +57,12 @@ def leaks(body):
     return sum(1 for s in SECRETS if s in body)
 
 def run_mode(mode):
-    procs = [py("server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT))]
-    procs.append(py("proxy/proxy.py"))       # 미끼(config.DECOY_PORTS)는 proxy/pool.py가 띄움
+    procs = [py("src/server/app.py", "--mode", mode, "--role", "target", "--port", str(config.TARGET_PORT))]
+    procs.append(py("src/proxy/proxy.py"))       # 미끼(config.DECOY_PORTS)는 src/proxy/pool.py가 띄움
     try:
         for p in [config.TARGET_PORT, *config.DECOY_PORTS, config.PROXY_PORT]:
             wait_up(p)
-        cases = json.load(open(os.path.join(ROOT, "demo", "fixed_cases.json"), encoding="utf-8"))["cases"]
+        cases = json.load(open(os.path.join(ROOT, "cases", "fixed", "fixed_cases.json"), encoding="utf-8"))["cases"]
         out = {}
         for c in cases:
             n0 = len(read_log())

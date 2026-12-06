@@ -4,7 +4,7 @@
 - 실행 환경: Windows 11 Pro 10.0.26200 (네이티브), Python 3.13.14
 - 이슈: #22. `proxy.py` 김영석(이 PR), `hp.py` 전민기(PR #29 에서 반영), `config.py` 이현우(PR #31)
 - 수정 전 기록: [`../before/i_c8_fork_external.md`](../before/i_c8_fork_external.md) (Linux, `5d136e4`)
-- 수집 스크립트: [`fork_control_port.py`](fork_control_port.py), 응답 시간은 [`fork_timing.py`](fork_timing.py)
+- 수집 스크립트: [`fork_control_port.py`](fork_control_port.py), 응답 시간은 [`fork_timing.py`](../../experiments/fork_timing.py)
 
 ## 고친 방식
 
@@ -32,7 +32,7 @@
 ```bash
 # 포트 8080, 8081, 9000, 9101, 9102 가 비어 있어야 한다
 python3 evidence/after/fork_control_port.py
-python3 evidence/after/fork_timing.py
+python3 experiments/fork_timing.py
 ```
 
 ## 출력

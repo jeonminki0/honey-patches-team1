@@ -22,7 +22,7 @@ import os
 import socket
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 from honeypatch import config  # noqa: E402
 
 HB = b'{"payload":"hi","length":2}'

@@ -7,6 +7,7 @@
 import json, os, socket, subprocess, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "src"))
 from honeypatch import config
 from demo.run_demo import wait_up, leaks
 
@@ -48,8 +49,8 @@ def hb(sid, payload="hi", length=64):
 def start():
     py = lambda *a: subprocess.Popen([sys.executable, *a], cwd=ROOT,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    ps = [py("server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
-          py("proxy/proxy.py")]
+    ps = [py("src/server/app.py", "--mode", "honeypatched", "--role", "target", "--port", str(config.TARGET_PORT)),
+          py("src/proxy/proxy.py")]
     for p in [config.TARGET_PORT, *config.DECOY_PORTS, P]:
         wait_up(p)
     return ps
